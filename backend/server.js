@@ -10,8 +10,10 @@ const productRoutes = require('./routes/products');
 const orderRoutes = require('./routes/orders');
 const analyticsRoutes = require('./routes/analytics');
 const adminMasterRoutes = require('./routes/adminMaster');
+const profileRoutes = require('./routes/profile');
 
 const app = express();
+
 
 // Trust proxy wajib aktif di Vercel agar cookie Secure berjalan benar
 app.set('trust proxy', 1);
@@ -37,7 +39,8 @@ app.use(
   })
 );
 
-app.use(express.json());
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 app.use(cookieParser());
 
 // Health Check Endpoint
@@ -67,13 +70,19 @@ app.get('/api/health', async (_req, res) => {
 });
 
 // Mount Routes
+app.use('/api/profile', profileRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/bumdes', bumdesRoutes);
-app.use('/api', bumdesRoutes); // Menyediakan /api/categories secara langsung
+app.use('/api', bumdesRoutes); 
 app.use('/api/products', productRoutes);
+app.use('/api/categories', (req, res, next) => {
+  req.url = `/categories${req.url === '/' ? '' : req.url}`;
+  productRoutes(req, res, next);
+});
 app.use('/api/orders', orderRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/admin-master', adminMasterRoutes);
+
 
 // 404 Handler
 app.use((_req, res) => {

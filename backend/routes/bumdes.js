@@ -1,136 +1,165 @@
 const express = require('express');
-const pool = require('../db');
-const { authenticate, authorizeRoles } = require('../middleware/rbac');
+const jwt = require('jsonwebtoken');
+const db = require('../db');
 
 const router = express.Router();
+const pool = db.pool || db;
 
-// GET /api/bumdes/profile (Publik)
-router.get('/profile', async (_req, res) => {
+let bumdesSchemaEnsured = false;
+async function ensureBumdesSchema() {
+  if (bumdesSchemaEnsured) return;
   try {
-    const { rows } = await pool.query(
-      `SELECT s.*,
-              (SELECT COUNT(*)::int FROM products WHERE shop_id = 1) AS total_products
-       FROM shops s
-       WHERE s.id = 1`
-    );
-    return res.json({ success: true, data: rows[0] || null });
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS bumdes_profile (
+        id SERIAL PRIMARY KEY,
+        shop_name VARCHAR(150),
+        village_name VARCHAR(150),
+        phone VARCHAR(50),
+        address TEXT,
+        description TEXT
+      );
+    `);
+
+    await pool.query(`
+      ALTER TABLE bumdes_profile
+        ADD COLUMN IF NOT EXISTS qris_image_url TEXT,
+        ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100),
+        ADD COLUMN IF NOT EXISTS bank_account_number VARCHAR(50),
+        ADD COLUMN IF NOT EXISTS bank_account_holder VARCHAR(150);
+    `);
+
+    bumdesSchemaEnsured = true;
   } catch (err) {
-    console.error('Get BUMDes profile error:', err);
-    return res.status(500).json({ success: false, message: 'Gagal memuat profil BUMDes.' });
+    console.error('Gagal memastikan skema bumdes_profile:', err.message);
   }
-});
+}
 
-// PUT /api/bumdes/profile (Admin BUMDes & Admin Master)
-router.put('/profile', authenticate, authorizeRoles('admin', 'admin_master'), async (req, res) => {
-  const shopName = String(req.body.shop_name || '').trim();
-  const villageName = String(req.body.village_name || '').trim();
-  const description = String(req.body.description || '').trim();
-  const address = String(req.body.address || '').trim();
-  const phone = String(req.body.phone || '').trim();
-
-  if (!shopName) {
-    return res.status(400).json({ success: false, message: 'Nama toko BUMDes wajib diisi.' });
+async function resolveAdmin(req, res, next) {
+  if (req.user && (req.user.role === 'admin' || req.user.role === 'admin_master')) {
+    return next();
   }
 
-  try {
-    const { rows } = await pool.query(
-      `UPDATE shops
-       SET shop_name = $1,
-           village_name = COALESCE(NULLIF($2, ''), village_name),
-           description = $3,
-           address = $4,
-           phone = $5,
-           updated_by = $6,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = 1
-       RETURNING *`,
-      [shopName, villageName, description, address, phone, req.user.id]
-    );
-    return res.json({ success: true, data: rows[0] });
-  } catch (err) {
-    console.error('Update BUMDes profile error:', err);
-    return res.status(500).json({ success: false, message: 'Gagal memperbarui profil BUMDes.' });
-  }
-});
+  const authHeader = req.headers.authorization || '';
+  const rawBearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const bearerToken =
+    rawBearer && rawBearer !== 'null' && rawBearer !== 'undefined' ? rawBearer : null;
+  const cookieToken =
+    req.cookies?.token || req.cookies?.gl_access_token || req.cookies?.accessToken;
 
-// GET /api/categories (Publik - mengembalikan array langsung untuk frontend)
-router.get('/categories', async (_req, res) => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT c.id, c.name, c.description, COUNT(p.id)::int AS product_count
-       FROM categories c
-       LEFT JOIN products p ON p.category_id = c.id
-       GROUP BY c.id
-       ORDER BY c.id ASC`
-    );
-    return res.json(rows);
-  } catch (err) {
-    console.error('Get categories error:', err);
-    return res.status(500).json({ success: false, message: 'Gagal memuat kategori.' });
-  }
-});
-
-// POST /api/categories (Admin BUMDes & Admin Master)
-router.post('/categories', authenticate, authorizeRoles('admin', 'admin_master'), async (req, res) => {
-  const name = String(req.body.name || '').trim();
-  const description = String(req.body.description || '').trim();
-
-  if (!name) {
-    return res.status(400).json({ success: false, message: 'Nama kategori wajib diisi.' });
-  }
-
-  try {
-    const { rows } = await pool.query(
-      'INSERT INTO categories (name, description) VALUES ($1, $2) RETURNING *',
-      [name, description]
-    );
-    return res.status(201).json({ success: true, data: rows[0] });
-  } catch (err) {
-    if (err.code === '23505') {
-      return res.status(409).json({ success: false, message: 'Nama kategori sudah tersedia.' });
+  let decoded = null;
+  for (const token of [bearerToken, cookieToken].filter(Boolean)) {
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET);
+      break;
+    } catch {
+      // Cek sumber token berikutnya
     }
-    console.error('Create category error:', err);
-    return res.status(500).json({ success: false, message: 'Gagal menambahkan kategori.' });
   }
-});
 
-// PUT /api/categories/:id (Admin BUMDes & Admin Master)
-router.put('/categories/:id', authenticate, authorizeRoles('admin', 'admin_master'), async (req, res) => {
-  const name = req.body.name ? String(req.body.name).trim() : null;
-  const description = req.body.description !== undefined ? String(req.body.description).trim() : null;
+  if (!decoded) {
+    return res.status(401).json({ error: 'Silakan login sebagai Admin BUMDes.' });
+  }
 
+  const userId = decoded.id || decoded.userId || decoded.user_id;
   try {
-    const { rows } = await pool.query(
-      `UPDATE categories
-       SET name = COALESCE($1, name),
-           description = COALESCE($2, description)
-       WHERE id = $3
-       RETURNING *`,
-      [name, description, req.params.id]
+    const userRes = await pool.query(
+      'SELECT id, name, email, role FROM users WHERE id = $1',
+      [userId]
     );
-    if (rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Kategori tidak ditemukan.' });
+    const user = userRes.rows[0];
+    if (!user || (user.role !== 'admin' && user.role !== 'admin_master')) {
+      return res.status(403).json({ error: 'Akses ditolak. Khusus pengelola BUMDes.' });
     }
-    return res.json({ success: true, data: rows[0] });
+    req.user = user;
+    return next();
   } catch (err) {
-    if (err.code === '23505') {
-      return res.status(409).json({ success: false, message: 'Nama kategori sudah digunakan.' });
-    }
-    return res.status(500).json({ success: false, message: 'Gagal memperbarui kategori.' });
+    return res.status(500).json({ error: err.message });
+  }
+}
+
+// GET /api/bumdes - Ambil profil toko & metode pembayaran BUMDes
+router.get('/', async (req, res) => {
+  await ensureBumdesSchema();
+  try {
+    const result = await pool.query('SELECT * FROM bumdes_profile ORDER BY id ASC LIMIT 1');
+    return res.json(result.rows[0] || {});
+  } catch (err) {
+    console.error('Error GET /api/bumdes:', err.message);
+    return res.status(500).json({ error: 'Gagal memuat profil BUMDes.' });
   }
 });
 
-// DELETE /api/categories/:id (Admin BUMDes & Admin Master)
-router.delete('/categories/:id', authenticate, authorizeRoles('admin', 'admin_master'), async (req, res) => {
+// PUT /api/bumdes - Simpan profil toko, foto QRIS & rekening bank
+router.put('/', resolveAdmin, async (req, res) => {
+  await ensureBumdesSchema();
+  const {
+    shop_name = '',
+    village_name = '',
+    phone = '',
+    address = '',
+    description = '',
+    qris_image_url = '',
+    bank_name = '',
+    bank_account_number = '',
+    bank_account_holder = '',
+  } = req.body;
+
   try {
-    const { rowCount } = await pool.query('DELETE FROM categories WHERE id = $1', [req.params.id]);
-    if (rowCount === 0) {
-      return res.status(404).json({ success: false, message: 'Kategori tidak ditemukan.' });
+    const existing = await pool.query('SELECT id FROM bumdes_profile ORDER BY id ASC LIMIT 1');
+
+    if (existing.rows.length > 0) {
+      const updated = await pool.query(
+        `UPDATE bumdes_profile
+         SET shop_name = $1,
+             village_name = $2,
+             phone = $3,
+             address = $4,
+             description = $5,
+             qris_image_url = $6,
+             bank_name = $7,
+             bank_account_number = $8,
+             bank_account_holder = $9
+         WHERE id = $10
+         RETURNING *`,
+        [
+          shop_name,
+          village_name,
+          phone,
+          address,
+          description,
+          qris_image_url,
+          bank_name,
+          bank_account_number,
+          bank_account_holder,
+          existing.rows[0].id,
+        ]
+      );
+      return res.json(updated.rows[0]);
     }
-    return res.json({ success: true, message: 'Kategori berhasil dihapus.' });
+
+    const inserted = await pool.query(
+      `INSERT INTO bumdes_profile (
+        shop_name, village_name, phone, address, description,
+        qris_image_url, bank_name, bank_account_number, bank_account_holder
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      RETURNING *`,
+      [
+        shop_name,
+        village_name,
+        phone,
+        address,
+        description,
+        qris_image_url,
+        bank_name,
+        bank_account_number,
+        bank_account_holder,
+      ]
+    );
+    return res.json(inserted.rows[0]);
   } catch (err) {
-    console.error('Delete category error:', err);
-    return res.status(500).json({ success: false, message: 'Gagal menghapus kategori.' });
+    console.error('Error PUT /api/bumdes:', err.message);
+    return res.status(500).json({ error: 'Gagal menyimpan profil BUMDes.' });
   }
 });
 

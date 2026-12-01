@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import api from './api';
+import api from '../utils/api';
 import { ShieldCheck, UserPlus, Pencil, Trash2, Power } from 'lucide-react';
 
 export default function AdminMasterPanel() {

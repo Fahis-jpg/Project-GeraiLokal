@@ -1,9 +1,16 @@
 import { useState, useEffect } from 'react';
-import api from './api';
-import Pembeli from './pembeli';
-import AdminWorkspace from './AdminWorkspace';
-import Login from './Login';
-import Register from './Register';
+import api from './utils/api';
+import AdminWorkspace from './admin/AdminWorkspace';
+import Pembeli from './pembeli/pembeli';
+import Login from './auth/Login';
+import Register from './auth/Register';
+
+function extractArray(payload, key) {
+  if (Array.isArray(payload)) return payload;
+  if (key && Array.isArray(payload?.[key])) return payload[key];
+  if (Array.isArray(payload?.data)) return payload.data;
+  return [];
+}
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -12,15 +19,25 @@ export default function App() {
   const [bumdesProfile, setBumdesProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Mode Tampilan: 'storefront' (Etalase Pembeli) | 'admin' (Workspace Admin & Admin Master)
-  const [viewMode, setViewMode] = useState('Pembeli'); 
-
-  // Modal Autentikasi
+  const [viewMode, setViewMode] = useState('storefront');
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'    
+  const [authMode, setAuthMode] = useState('login');
   const [loginNotice, setLoginNotice] = useState('');
 
-  // Inisialisasi Sesi Login & Data Katalog Awal
+  const loadFullUserProfile = async (fallbackUser) => {
+    try {
+      const profRes = await api.get('/profile');
+      if (profRes.data?.success && profRes.data?.data) {
+        setUser(profRes.data.data);
+        return profRes.data.data;
+      }
+    } catch {
+      // Gunakan data dari /auth/me jika /profile belum tersedia
+    }
+    setUser(fallbackUser);
+    return fallbackUser;
+  };
+
   useEffect(() => {
     let active = true;
 
@@ -28,9 +45,8 @@ export default function App() {
       try {
         const authRes = await api.get('/auth/me');
         if (active && authRes.data?.success) {
-          const loggedInUser = authRes.data.data;
-          setUser(loggedInUser);
-          if (loggedInUser.role === 'admin' || loggedInUser.role === 'admin_master') {
+          const fullUser = await loadFullUserProfile(authRes.data.data);
+          if (active && (fullUser.role === 'admin' || fullUser.role === 'admin_master')) {
             setViewMode('admin');
           }
         }
@@ -38,22 +54,28 @@ export default function App() {
         if (active) setUser(null);
       }
 
-      try {
-        const [catRes, prodRes, profileRes] = await Promise.all([
-          api.get('/categories'),
-          api.get('/products'),
-          api.get('/bumdes/profile'),
-        ]);
-        if (active) {
-          setCategories(catRes.data);
-          setProducts(prodRes.data);
-          if (profileRes.data?.data) setBumdesProfile(profileRes.data.data);
-          setLoading(false);
-        }
-      } catch (err) {
-        console.error('Gagal memuat data awal:', err);
-        if (active) setLoading(false);
+      const [catRes, prodRes, profileRes] = await Promise.allSettled([
+        api.get('/categories'),
+        api.get('/products'),
+        api.get('/bumdes/profile').catch(() => api.get('/bumdes')),
+      ]);
+
+      if (!active) return;
+
+      if (catRes.status === 'fulfilled') {
+        setCategories(extractArray(catRes.value.data, 'categories'));
       }
+      if (prodRes.status === 'fulfilled') {
+        setProducts(extractArray(prodRes.value.data, 'products'));
+      }
+      if (profileRes.status === 'fulfilled') {
+        const prof = profileRes.value.data?.data || profileRes.value.data;
+        if (prof && typeof prof === 'object' && !Array.isArray(prof)) {
+          setBumdesProfile(prof);
+        }
+      }
+
+      setLoading(false);
     };
 
     init();
@@ -63,28 +85,43 @@ export default function App() {
   }, []);
 
   const refreshAllData = async () => {
-    try {
-      const [catRes, prodRes, profileRes] = await Promise.all([
-        api.get('/categories'),
-        api.get('/products'),
-        api.get('/bumdes/profile'),
-      ]);
-      setCategories(catRes.data);
-      setProducts(prodRes.data);
-      if (profileRes.data?.data) setBumdesProfile(profileRes.data.data);
-    } catch (err) {
-      console.error('Gagal menyegarkan data:', err);
+    const [catRes, prodRes, profileRes] = await Promise.allSettled([
+      api.get('/categories'),
+      api.get('/products'),
+      api.get('/bumdes/profile').catch(() => api.get('/bumdes')),
+    ]);
+
+    if (catRes.status === 'fulfilled') {
+      setCategories(extractArray(catRes.value.data, 'categories'));
+    }
+    if (prodRes.status === 'fulfilled') {
+      setProducts(extractArray(prodRes.value.data, 'products'));
+    }
+    if (profileRes.status === 'fulfilled') {
+      const prof = profileRes.value.data?.data || profileRes.value.data;
+      if (prof && typeof prof === 'object' && !Array.isArray(prof)) {
+        setBumdesProfile(prof);
+      }
     }
   };
 
   const fetchProductsByCategory = async (catId = '') => {
     setLoading(true);
     try {
-      const url = catId && !String(catId).startsWith('cat-')
-        ? `/products?category_id=${catId}`
+      const cleanCat =
+        catId !== null &&
+        catId !== undefined &&
+        String(catId).trim() !== '' &&
+        String(catId).toLowerCase() !== 'all' &&
+        !String(catId).startsWith('cat-')
+          ? String(catId)
+          : '';
+
+      const url = cleanCat
+        ? `/products?category_id=${encodeURIComponent(cleanCat)}`
         : '/products';
       const res = await api.get(url);
-      setProducts(res.data);
+      setProducts(extractArray(res.data, 'products'));
     } catch (err) {
       console.error('Gagal memuat produk:', err);
     } finally {
@@ -100,7 +137,7 @@ export default function App() {
     setLoading(true);
     try {
       const res = await api.get(`/products/search?name=${encodeURIComponent(query)}`);
-      setProducts(res.data);
+      setProducts(extractArray(res.data, 'products'));
     } catch (err) {
       console.error('Gagal mencari produk:', err);
     } finally {
@@ -116,7 +153,7 @@ export default function App() {
     } finally {
       localStorage.removeItem('gl_access_token');
       setUser(null);
-      setViewMode('Pembeli');
+      setViewMode('storefront');
     }
   };
 
@@ -126,10 +163,13 @@ export default function App() {
     <>
       {isAdminRole && viewMode === 'admin' ? (
         <AdminWorkspace
+          key={user?.id || user?.role}
           user={user}
+          products={products}
           categories={categories}
-          onDataUpdated={refreshAllData}
-          onSwitchToStorefront={() => setViewMode('Pembeli')}
+          bumdesProfile={bumdesProfile}
+          onRefreshData={refreshAllData}
+          onSwitchToStorefront={() => setViewMode('storefront')}
           onLogout={handleLogout}
         />
       ) : (
@@ -142,6 +182,7 @@ export default function App() {
           onFetchProducts={fetchProductsByCategory}
           onSearchProducts={searchProductsByName}
           onRefreshData={refreshAllData}
+          onUserUpdated={(updatedUser) => setUser(updatedUser)}
           onOpenAuth={() => {
             setLoginNotice('');
             setAuthMode('login');
@@ -152,18 +193,17 @@ export default function App() {
         />
       )}
 
-      {/* MODAL LOGIN & REGISTER */}
       {showAuthModal && authMode === 'login' && (
         <Login
           initialNotice={loginNotice}
-          onLoginSuccess={(userData) => {
-            setUser(userData);
+          onLoginSuccess={async (userData) => {
+            const fullUser = await loadFullUserProfile(userData);
             setLoginNotice('');
             setShowAuthModal(false);
-            if (userData.role === 'admin' || userData.role === 'admin_master') {
+            if (fullUser.role === 'admin' || fullUser.role === 'admin_master') {
               setViewMode('admin');
             } else {
-              setViewMode('Pembeli');
+              setViewMode('storefront');
             }
           }}
           onSwitchToRegister={() => {

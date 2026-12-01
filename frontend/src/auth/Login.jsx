@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import api from './api';
+import api from '../utils/api';
 
 export default function Login({
   onLoginSuccess,

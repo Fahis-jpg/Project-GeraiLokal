@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import api from './api';
+import api from '../utils/api';
 import {
   TrendingUp, ShoppingBag, PackageCheck, AlertTriangle,
   Filter, RotateCcw, Award, BarChart3, Layers, ArrowUpRight,

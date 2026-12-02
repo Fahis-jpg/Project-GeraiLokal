@@ -6,7 +6,7 @@ import BerandaView from './BerandaView';
 import KatalogView from './KatalogView';
 import PesananSayaView from './PesananSayaView';
 import ProductOverview from './ProductOverview';
-import UserProfile from './UserProfile';
+import UserProfile from './userProfile';
 import CartDrawer from './CartDrawer';
 import PaymentModal from './PaymentModal';
 import { calculateShipping, formatProfileAddress } from '../utils/shippingUtils';

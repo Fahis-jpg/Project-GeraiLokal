@@ -10,8 +10,10 @@ import { normalizeProductImages } from '../utils/imageHelper';
 const WILAYAH_BASE = 'https://www.emsifa.com/api-wilayah-indonesia/api';
 
 const ORDER_STATUS_META = {
+  unpaid: { label: 'Menunggu Pembayaran', badge: 'bg-[#FFF9CC] text-[#8A6300]' },
   pending_payment: { label: 'Menunggu Pembayaran', badge: 'bg-[#FFF9CC] text-[#8A6300]' },
   waiting_verification: { label: 'Menunggu Verifikasi', badge: 'bg-[#E0F2FE] text-[#0369A1]' },
+  paid: { label: 'Sudah Dibayar', badge: 'bg-[#ECFDF3] text-[#027A48]' },
   processing: { label: 'Pesanan diproses', badge: 'bg-[#EEF2FF] text-[#3730A3]' },
   shipped: { label: 'Dalam Pengiriman', badge: 'bg-[#FEF3C7] text-[#B45309]' },
   completed: { label: 'Pesanan Selesai', badge: 'bg-[#ECFDF3] text-[#027A48]' },
@@ -510,6 +512,17 @@ export default function UserProfile({
                     };
                     const orderNumber = `#GL${String(order.id).padStart(6, '0')}`;
 
+                    const itemsSum = Array.isArray(order.items)
+                      ? order.items.reduce(
+                          (acc, it) => acc + Number(it.price || 0) * Number(it.quantity || 1),
+                          0
+                        )
+                      : 0;
+
+                    const orderTotal = Number(
+                      order.total_price ?? order.total_amount ?? order.grand_total ?? itemsSum
+                    );
+
                     return (
                       <div
                         key={order.id}
@@ -541,7 +554,7 @@ export default function UserProfile({
                           <div className="text-right">
                             <p className="text-[11px] text-[#8F9AAA]">Total Bayar</p>
                             <p className="text-sm font-extrabold text-[#12213E]">
-                              Rp {Number(order.total_amount).toLocaleString('id-ID')}
+                              Rp {orderTotal.toLocaleString('id-ID')}
                             </p>
                           </div>
                         </div>
@@ -570,7 +583,7 @@ export default function UserProfile({
                                       </p>
                                       <p className="text-[#8F9AAA]">
                                         {item.quantity} x Rp{' '}
-                                        {Number(item.price).toLocaleString('id-ID')}
+                                        {Number(item.price || 0).toLocaleString('id-ID')}
                                       </p>
                                     </div>
                                   </div>
@@ -580,7 +593,7 @@ export default function UserProfile({
                           </div>
                         )}
 
-                        {order.status === 'pending_payment' && onPayNow && (
+                        {(order.status === 'unpaid' || order.status === 'pending_payment') && onPayNow && (
                           <div className="pt-2 flex justify-end">
                             <button
                               type="button"

@@ -7,7 +7,8 @@ import KatalogView from './KatalogView';
 import PesananSayaView from './PesananSayaView';
 import ProductOverview from './ProductOverview';
 import UserProfile from './userProfile';
-import CartDrawer from './CartDrawer';
+import KeranjangView from './KeranjangView';
+import CheckoutFlowView from './CheckoutFlowView';
 import PaymentModal from './PaymentModal';
 import { calculateShipping, formatProfileAddress } from '../utils/shippingUtils';
 
@@ -25,7 +26,7 @@ export default function Pembeli({
   onSwitchToAdmin,
   onLogout,
 }) {
-  // Halaman aktif: 'beranda' | 'katalog' | 'product' | 'orders' | 'profile'
+  // Halaman aktif: 'beranda' | 'katalog' | 'product' | 'cart' | 'checkout' | 'orders' | 'profile'
   const [activePage, setActivePage] = useState('beranda');
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -35,9 +36,9 @@ export default function Pembeli({
   const [infoModal, setInfoModal] = useState(null);
   const [toastMessage, setToastMessage] = useState('');
 
-  // Keranjang & Pengiriman
+  // Keranjang & Pilihan Item Checkout
   const [cart, setCart] = useState([]);
-  const [showCart, setShowCart] = useState(false);
+  const [selectedCartIds, setSelectedCartIds] = useState([]);
   const [customProvince, setCustomProvince] = useState(null);
   const [customCity, setCustomCity] = useState(null);
   const [customAddress, setCustomAddress] = useState(null);
@@ -47,9 +48,10 @@ export default function Pembeli({
   const [paymentMethod, setPaymentMethod] = useState('QRIS');
   const [checkoutError, setCheckoutError] = useState('');
   const [creatingOrder, setCreatingOrder] = useState(false);
+  const [activeCheckoutOrder, setActiveCheckoutOrder] = useState(null);
   const [myOrders, setMyOrders] = useState([]);
 
-  // Modal Pembayaran
+  // Modal Pembayaran Ulang dari Halaman Pesanan Saya
   const [paymentModalOrder, setPaymentModalOrder] = useState(null);
   const [confirmingPayment, setConfirmingPayment] = useState(false);
 
@@ -93,7 +95,7 @@ export default function Pembeli({
       return;
     }
     if (targetPage === 'beranda') {
-      setSelectedCategory('');
+      setSelectedCategory(null);
       setSearchQuery('');
       setSortBy('default');
       onFetchProducts('');
@@ -104,7 +106,7 @@ export default function Pembeli({
 
   const handleSearchSubmit = async (e) => {
     e.preventDefault();
-    setSelectedCategory('');
+    setSelectedCategory(null);
     setActivePage('katalog');
     await onSearchProducts(searchQuery);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -112,7 +114,7 @@ export default function Pembeli({
 
   const handleClearSearch = async () => {
     setSearchQuery('');
-    setSelectedCategory('');
+    setSelectedCategory(null);
     await onFetchProducts('');
   };
 
@@ -120,12 +122,12 @@ export default function Pembeli({
     setSelectedCategory(catId);
     setSearchQuery('');
     setActivePage('katalog');
-    await onFetchProducts(catId);
+    await onFetchProducts(catId || '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleResetCatalogFilters = async () => {
-    setSelectedCategory('');
+    setSelectedCategory(null);
     setSearchQuery('');
     setSortBy('default');
     await onFetchProducts('');
@@ -149,6 +151,9 @@ export default function Pembeli({
       }
       return [...prev, { ...product, quantity: Math.min(qty, product.stock) }];
     });
+    setSelectedCartIds((prev) =>
+      prev.includes(product.id) ? prev : [...prev, product.id]
+    );
     setToastMessage(`"${product.name}" ditambahkan ke keranjang`);
   };
 
@@ -166,32 +171,58 @@ export default function Pembeli({
 
   const removeFromCart = (id) => {
     setCart((prev) => prev.filter((item) => item.id !== id));
+    setSelectedCartIds((prev) => prev.filter((itemId) => itemId !== id));
+  };
+
+  const toggleSelectAllCart = () => {
+    if (cart.every((item) => selectedCartIds.includes(item.id))) {
+      setSelectedCartIds([]);
+    } else {
+      setSelectedCartIds(cart.map((item) => item.id));
+    }
+  };
+
+  const toggleSelectCartItem = (id) => {
+    setSelectedCartIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
   };
 
   const totalCartItems = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const subtotalCartAmount = cart.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0);
+  const checkoutItems = cart.filter((item) => selectedCartIds.includes(item.id));
+  const subtotalCheckoutAmount = checkoutItems.reduce(
+    (sum, item) => sum + Number(item.price) * item.quantity,
+    0
+  );
 
   const shippingCalc = calculateShipping({
     province: shippingProvince,
     city: shippingCity,
-    subtotal: subtotalCartAmount,
+    subtotal: subtotalCheckoutAmount,
     courier: shippingCourier,
   });
 
-  const grandTotalAmount = subtotalCartAmount + shippingCalc.finalCost;
-
-  const handleCheckout = async (e) => {
-    e.preventDefault();
-    setCheckoutError('');
+  const handleProceedToCheckout = () => {
     if (!user) {
-      setShowCart(false);
       onOpenAuth();
       return;
+    }
+    setCheckoutError('');
+    setActiveCheckoutOrder(null);
+    setActivePage('checkout');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleCreateCheckoutOrder = async (note = '') => {
+    setCheckoutError('');
+    if (!user) {
+      onOpenAuth();
+      return null;
     }
     if (!shippingProvince.trim() || !shippingAddress.trim()) {
       setCheckoutError('Provinsi dan alamat lengkap pengiriman wajib diisi.');
       setCustomIsEditing(true);
-      return;
+      return null;
     }
 
     const courierLabel =
@@ -209,11 +240,7 @@ export default function Pembeli({
 
     const fullShippingSummary = `${formattedDestination}${
       recipientPhone ? ` • Telp: ${recipientPhone}` : ''
-    } • Kurir: ${courierLabel} (${
-      shippingCalc.finalCost === 0
-        ? 'Gratis Ongkir'
-        : `Ongkir Rp ${shippingCalc.finalCost.toLocaleString('id-ID')}`
-    })`;
+    } • Kurir: ${courierLabel}${note ? ` • Catatan: ${note.trim()}` : ''}`;
 
     setCreatingOrder(true);
     try {
@@ -223,21 +250,49 @@ export default function Pembeli({
         shipping_cost: shippingCalc.finalCost,
         shipping_courier: courierLabel,
         recipient_phone: recipientPhone,
-        items: cart.map((item) => ({ product_id: item.id, quantity: item.quantity })),
+        items: checkoutItems.map((item) => ({
+          product_id: item.id,
+          quantity: item.quantity,
+        })),
       });
 
-      setCart([]);
-      setShowCart(false);
-      setPaymentModalOrder(res.data);
+      const orderPayload = {
+        ...res.data,
+        items: checkoutItems,
+        shipping_cost: shippingCalc.finalCost,
+        total_amount: subtotalCheckoutAmount + shippingCalc.finalCost,
+      };
+      setActiveCheckoutOrder(orderPayload);
+
+      // Hapus item yang sudah di-checkout dari keranjang
+      setCart((prev) => prev.filter((item) => !selectedCartIds.includes(item.id)));
+      setSelectedCartIds([]);
       await onRefreshData();
+      return orderPayload;
     } catch (err) {
-      setCheckoutError(err.response?.data?.error || 'Gagal memproses pesanan');
+      setCheckoutError(err.response?.data?.error || 'Gagal membuat pesanan.');
+      return null;
     } finally {
       setCreatingOrder(false);
     }
   };
 
-  const handleConfirmPayment = async () => {
+  const handleConfirmCheckoutPayment = async () => {
+    if (!activeCheckoutOrder) return false;
+    setConfirmingPayment(true);
+    try {
+      await api.post(`/orders/${activeCheckoutOrder.id}/pay`);
+      await onRefreshData();
+      return true;
+    } catch (err) {
+      setToastMessage(err.response?.data?.error || 'Gagal mengonfirmasi pembayaran.');
+      return false;
+    } finally {
+      setConfirmingPayment(false);
+    }
+  };
+
+  const handleConfirmModalPayment = async () => {
     if (!paymentModalOrder) return;
     setConfirmingPayment(true);
     try {
@@ -268,7 +323,7 @@ export default function Pembeli({
         onSearchSubmit: handleSearchSubmit,
         onClearSearch: handleClearSearch,
         totalCartItems,
-        onOpenCart: () => setShowCart(true),
+        onOpenCart: () => handleNavigatePage('cart'),
         onOpenAuth,
         onSwitchToAdmin,
         onLogout: () => {
@@ -299,7 +354,7 @@ export default function Pembeli({
           onBuyPromoNow={(promoProduct) => {
             if (promoProduct && typeof promoProduct.id === 'number') {
               addToCart(promoProduct);
-              setShowCart(true);
+              handleNavigatePage('cart');
             } else {
               handleNavigatePage('katalog');
             }
@@ -335,7 +390,7 @@ export default function Pembeli({
           onAddToCart={(prod, qty) => addToCart(prod, qty)}
           onBuyNow={(prod, qty) => {
             addToCart(prod, qty);
-            setShowCart(true);
+            handleNavigatePage('cart');
           }}
           onSelectProduct={(prod) => openProductDetail(prod)}
           onGoToKatalog={() => handleNavigatePage('katalog')}
@@ -346,7 +401,57 @@ export default function Pembeli({
         />
       )}
 
-      {/* 4. HALAMAN PESANAN SAYA */}
+      {/* 4. HALAMAN KERANJANG SAYA */}
+      {activePage === 'cart' && (
+        <KeranjangView
+          cart={cart}
+          selectedIds={selectedCartIds}
+          onToggleSelectAll={toggleSelectAllCart}
+          onToggleSelectItem={toggleSelectCartItem}
+          onUpdateQuantity={updateCartQuantity}
+          onRemoveItem={removeFromCart}
+          onProceedToCheckout={handleProceedToCheckout}
+          onBackToKatalog={() => handleNavigatePage('katalog')}
+        />
+      )}
+
+      {/* 5. HALAMAN CHECKOUT -> PEMBAYARAN (QRIS / TF) -> KONFIRMASI */}
+      {activePage === 'checkout' && (
+        <CheckoutFlowView
+          user={user}
+          items={checkoutItems}
+          bumdesProfile={bumdesProfile}
+          shippingProvince={shippingProvince}
+          shippingCity={shippingCity}
+          shippingAddress={shippingAddress}
+          recipientPhone={recipientPhone}
+          isEditingAddress={isEditingAddress}
+          shippingCourier={shippingCourier}
+          shippingCalc={shippingCalc}
+          paymentMethod={paymentMethod}
+          checkoutError={checkoutError}
+          creatingOrder={creatingOrder}
+          activeOrder={activeCheckoutOrder}
+          confirmingPayment={confirmingPayment}
+          onChangeProvince={setCustomProvince}
+          onChangeCity={setCustomCity}
+          onChangeAddress={(val) => {
+            setCustomAddress(val);
+            if (checkoutError) setCheckoutError('');
+          }}
+          onChangePhone={setCustomPhone}
+          onToggleEditAddress={() => setCustomIsEditing(!isEditingAddress)}
+          onChangeCourier={setShippingCourier}
+          onChangePaymentMethod={setPaymentMethod}
+          onUpdateQuantity={updateCartQuantity}
+          onSubmitOrder={handleCreateCheckoutOrder}
+          onConfirmPayment={handleConfirmCheckoutPayment}
+          onGoToOrders={() => handleNavigatePage('orders')}
+          onBackToCart={() => handleNavigatePage('cart')}
+        />
+      )}
+
+      {/* 6. HALAMAN PESANAN SAYA */}
       {activePage === 'orders' && (
         <PesananSayaView
           orders={myOrders}
@@ -355,7 +460,7 @@ export default function Pembeli({
         />
       )}
 
-      {/* 5. HALAMAN PROFIL PENGGUNA */}
+      {/* 7. HALAMAN PROFIL PENGGUNA */}
       {activePage === 'profile' && user && (
         <UserProfile
           user={user}
@@ -368,50 +473,12 @@ export default function Pembeli({
         />
       )}
 
-      {/* DRAWER KERANJANG */}
-      <CartDrawer
-        isOpen={showCart}
-        onClose={() => setShowCart(false)}
-        user={user}
-        cart={cart}
-        totalCartItems={totalCartItems}
-        subtotalCartAmount={subtotalCartAmount}
-        shippingCalc={shippingCalc}
-        grandTotalAmount={grandTotalAmount}
-        shippingProvince={shippingProvince}
-        shippingCity={shippingCity}
-        shippingAddress={shippingAddress}
-        recipientPhone={recipientPhone}
-        isEditingAddress={isEditingAddress}
-        shippingCourier={shippingCourier}
-        paymentMethod={paymentMethod}
-        checkoutError={checkoutError}
-        creatingOrder={creatingOrder}
-        onUpdateQuantity={updateCartQuantity}
-        onRemoveItem={removeFromCart}
-        onChangeProvince={setCustomProvince}
-        onChangeCity={setCustomCity}
-        onChangeAddress={(val) => {
-          setCustomAddress(val);
-          if (checkoutError) setCheckoutError('');
-        }}
-        onChangePhone={setCustomPhone}
-        onToggleEditAddress={() => setCustomIsEditing(!isEditingAddress)}
-        onChangeCourier={setShippingCourier}
-        onChangePaymentMethod={setPaymentMethod}
-        onGoToProfile={() => {
-          setShowCart(false);
-          handleNavigatePage('profile');
-        }}
-        onSubmitCheckout={handleCheckout}
-      />
-
-      {/* MODAL PEMBAYARAN QRIS & TRANSFER BANK */}
+      {/* MODAL PEMBAYARAN ULANG DARI RIWAYAT PESANAN */}
       <PaymentModal
         order={paymentModalOrder}
         bumdesProfile={bumdesProfile}
         confirming={confirmingPayment}
-        onConfirmPaid={handleConfirmPayment}
+        onConfirmPaid={handleConfirmModalPayment}
         onPayLater={() => {
           setPaymentModalOrder(null);
           setActivePage('orders');

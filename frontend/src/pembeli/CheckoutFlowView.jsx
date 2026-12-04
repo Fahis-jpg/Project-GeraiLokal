@@ -385,29 +385,29 @@ export default function CheckoutFlowView({
               </h2>
 
               <label
-                onClick={() => onChangePaymentMethod('TRANSFER')}
+                onClick={() => onChangePaymentMethod('Transfer Bank')}
                 className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition ${
-                  paymentMethod === 'TRANSFER'
+                    paymentMethod === 'Transfer Bank'
                     ? 'border-[#12213E] bg-[#FFFDF8]'
                     : 'border-[#D0D5DD] hover:border-[#12213E]'
                 }`}
-              >
+                >
                 <div className="flex items-center gap-3">
-                  <span className="px-2 py-1 rounded bg-[#FFF2F1] text-[#D92D20] text-[10px] font-extrabold">
+                    <span className="px-2 py-1 rounded bg-[#FFF2F1] text-[#D92D20] text-[10px] font-extrabold">
                     {bumdesProfile?.bank_name || 'BANK'}
-                  </span>
-                  <span className="text-xs font-bold text-[#12213E]">
+                    </span>
+                    <span className="text-xs font-bold text-[#12213E]">
                     Transfer Bank
-                  </span>
+                    </span>
                 </div>
                 <input
-                  type="radio"
-                  name="payMethod"
-                  checked={paymentMethod === 'TRANSFER'}
-                  onChange={() => onChangePaymentMethod('TRANSFER')}
-                  className="w-4 h-4 accent-[#12213E]"
+                    type="radio"
+                    name="payMethod"
+                    checked={paymentMethod === 'Transfer Bank'}
+                    onChange={() => onChangePaymentMethod('Transfer Bank')}
+                    className="w-4 h-4 accent-[#12213E]"
                 />
-              </label>
+                </label>
 
               <label
                 onClick={() => onChangePaymentMethod('QRIS')}

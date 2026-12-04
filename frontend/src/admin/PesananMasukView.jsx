@@ -66,9 +66,10 @@ export default function PesananMasukView({
         .catch(() => api.patch(`/orders/${orderId}/status`, { status: newStatus }))
         .catch(() => api.put(`/orders/${orderId}`, { status: newStatus }));
 
+      const formattedCode = `#GL${String(orderId).padStart(6, '0')}`;
       const statusLabel =
         ORDER_STATUS_OPTIONS.find((opt) => opt.value === newStatus)?.label || newStatus;
-      showNotice('success', `Status Order #${orderId} diperbarui menjadi "${statusLabel}".`);
+      showNotice('success', `Status pesanan ${formattedCode} diperbarui menjadi "${statusLabel}".`);
 
       if (selectedOrder?.id === orderId) {
         setSelectedOrder((prev) => (prev ? { ...prev, status: newStatus } : null));
@@ -89,8 +90,13 @@ export default function PesananMasukView({
       String(o.status || '').toLowerCase() === orderStatusFilter.toLowerCase();
 
     const q = searchQuery.trim().toLowerCase();
+    const orderCode = `#gl${String(o.id).padStart(6, '0')}`;
     const customerName = String(o.customer_name || o.user_name || '').toLowerCase();
-    const matchSearch = !q || String(o.id).includes(q) || customerName.includes(q);
+    const matchSearch =
+      !q ||
+      orderCode.includes(q) ||
+      String(o.id).includes(q) ||
+      customerName.includes(q);
 
     return matchStatus && matchSearch;
   });
@@ -101,6 +107,7 @@ export default function PesananMasukView({
 
   return (
     <div className="bg-white rounded-2xl border border-[#E8E1D3] p-6 shadow-2xs space-y-5">
+        
       {/* Header & Filter */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
@@ -119,7 +126,7 @@ export default function PesananMasukView({
           <div className="relative w-48 sm:w-56">
             <input
               type="text"
-              placeholder="Cari #ID atau pembeli..."
+              placeholder="Cari #GL... atau pembeli..."   
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full h-9 pl-8 pr-3 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] text-xs focus:outline-none focus:border-[#2D3D59]"
@@ -214,7 +221,8 @@ export default function PesananMasukView({
                     }`}
                   >
                     <td className="py-3.5 px-4 whitespace-nowrap">
-                      <p className="font-bold text-[#12213E]">Order #{order.id}</p>
+                      <p className="font-bold text-xs text-[#12213E] font-mono">
+                        #GL{String(order.id).padStart(6, '0')}</p>    
                       <p className="text-[11px] text-[#8F9AAA]">
                         {new Date(order.created_at).toLocaleDateString('id-ID', {
                           day: '2-digit',
@@ -313,9 +321,8 @@ export default function PesananMasukView({
             <div className="bg-[#12213E] text-white px-6 py-4 flex items-center justify-between">
               <div>
                 <div className="flex items-center gap-2.5">
-                  <h3 className="text-base font-bold">
-                    Detail Pesanan #{activeModalOrder.id}
-                  </h3>
+                  <h3 className="text-base font-bold font-mono">
+                    Detail Pesanan #GL{String(activeModalOrder.id).padStart(6, '0')}</h3>
                   <span className="px-2.5 py-0.5 rounded-full bg-[#FAB800] text-[#12213E] text-[10px] font-bold uppercase">
                     {STATUS_BADGE_MAP[String(activeModalOrder.status || '').toLowerCase()]?.label ||
                       activeModalOrder.status}

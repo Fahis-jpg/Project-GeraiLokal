@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import {
   User, FileText, MapPin, LogOut, Search,
-  CheckCircle2, AlertCircle, Eye, EyeOff, CreditCard
+  CheckCircle2, AlertCircle, Eye, EyeOff, CreditCard,
+  X, Package, Calendar, Receipt
 } from 'lucide-react';
 import api from '../utils/api';
 import { normalizeProductImages } from '../utils/imageHelper';
@@ -20,6 +21,22 @@ const ORDER_STATUS_META = {
   cancelled: { label: 'Dibatalkan', badge: 'bg-[#FEF3F2] text-[#B42318]' },
 };
 
+function computeOrderTotals(order) {
+  const itemsSubtotal = Array.isArray(order?.items)
+    ? order.items.reduce(
+        (acc, it) => acc + Number(it.price || 0) * Number(it.quantity || 1),
+        0
+      )
+    : 0;
+  const orderTotal = Number(
+    order?.total_price ?? order?.total_amount ?? order?.grand_total ?? itemsSubtotal
+  );
+  const shippingCost = Number(
+    order?.shipping_cost ?? Math.max(0, orderTotal - itemsSubtotal)
+  );
+  return { itemsSubtotal, shippingCost, orderTotal };
+}
+
 export default function UserProfile({
   user,
   initialTab = 'profile', // 'profile' | 'orders' | 'address'
@@ -29,6 +46,7 @@ export default function UserProfile({
   onLogout,
 }) {
   const [activeTab, setActiveTab] = useState(initialTab);
+  const [selectedOrderDetail, setSelectedOrderDetail] = useState(null);
 
   // --- STATE TAB 1: PROFIL SAYA ---
   const nameParts = (user?.name || '').trim().split(/\s+/);
@@ -511,22 +529,13 @@ export default function UserProfile({
                       badge: 'bg-[#F5F1E8] text-[#12213E]',
                     };
                     const orderNumber = `#GL${String(order.id).padStart(6, '0')}`;
-
-                    const itemsSum = Array.isArray(order.items)
-                      ? order.items.reduce(
-                          (acc, it) => acc + Number(it.price || 0) * Number(it.quantity || 1),
-                          0
-                        )
-                      : 0;
-
-                    const orderTotal = Number(
-                      order.total_price ?? order.total_amount ?? order.grand_total ?? itemsSum
-                    );
+                    const { orderTotal } = computeOrderTotals(order);
 
                     return (
                       <div
                         key={order.id}
-                        className="rounded-2xl border border-[#E8E1D3] p-5 space-y-4 hover:border-[#12213E]/40 transition"
+                        onClick={() => setSelectedOrderDetail(order)}
+                        className="rounded-2xl border border-[#E8E1D3] p-5 space-y-4 hover:border-[#12213E]/50 hover:shadow-xs transition cursor-pointer"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#F0EAE0] pb-3.5">
                           <div className="flex flex-wrap items-center gap-6 sm:gap-10">
@@ -593,18 +602,31 @@ export default function UserProfile({
                           </div>
                         )}
 
-                        {(order.status === 'unpaid' || order.status === 'pending_payment') && onPayNow && (
-                          <div className="pt-2 flex justify-end">
-                            <button
-                              type="button"
-                              onClick={() => onPayNow(order)}
-                              className="px-4 py-2 rounded-xl bg-[#12213E] hover:bg-[#2D3D59] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer border-0"
-                            >
-                              <CreditCard className="w-3.5 h-3.5 text-[#FAB800]" />
-                              <span>Bayar Sekarang</span>
-                            </button>
-                          </div>
-                        )}
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="pt-2 border-t border-[#F7F4EC] flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedOrderDetail(order)}
+                            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#12213E] hover:text-[#2D3D59] bg-transparent border-0 p-0 cursor-pointer"
+                          >
+                            <Receipt className="w-3.5 h-3.5 text-[#FAB800]" />
+                            <span>Lihat Rincian Pesanan</span>
+                          </button>
+
+                          {(order.status === 'unpaid' || order.status === 'pending_payment') &&
+                            onPayNow && (
+                              <button
+                                type="button"
+                                onClick={() => onPayNow(order)}
+                                className="px-4 py-2 rounded-xl bg-[#12213E] hover:bg-[#2D3D59] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer border-0"
+                              >
+                                <CreditCard className="w-3.5 h-3.5 text-[#FAB800]" />
+                                <span>Bayar Sekarang</span>
+                              </button>
+                            )}
+                        </div>
                       </div>
                     );
                   })}
@@ -781,6 +803,189 @@ export default function UserProfile({
           )}
         </section>
       </div>
+
+      {/* ============================================================
+          MODAL POP-UP RINCIAN PESANAN
+      ============================================================ */}
+      {selectedOrderDetail && (() => {
+        const detailStatus = ORDER_STATUS_META[selectedOrderDetail.status] || {
+          label: selectedOrderDetail.status || 'Pesanan diproses',
+          badge: 'bg-[#F5F1E8] text-[#12213E]',
+        };
+        const { itemsSubtotal, shippingCost, orderTotal } =
+          computeOrderTotals(selectedOrderDetail);
+        const orderDate = selectedOrderDetail.created_at
+          ? new Date(selectedOrderDetail.created_at).toLocaleDateString('id-ID', {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : '-';
+
+        return (
+          <div
+            onClick={() => setSelectedOrderDetail(null)}
+            className="fixed inset-0 z-50 bg-[#12213E]/60 flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[#FFFDF8] w-full max-w-lg rounded-2xl border border-[#E8E1D3] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+            >
+              {/* Header Modal */}
+              <div className="bg-[#12213E] px-6 py-4 flex items-center justify-between text-white">
+                <div>
+                  <p className="text-[11px] text-white/70">Rincian Transaksi</p>
+                  <h3 className="text-base font-extrabold font-mono">
+                    #GL{String(selectedOrderDetail.id).padStart(6, '0')}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrderDetail(null)}
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Isi Modal */}
+              <div className="p-6 overflow-y-auto space-y-5 text-xs">
+                {/* Status & Info Waktu */}
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-xl border border-[#E8E1D3]">
+                  <div className="space-y-1">
+                    <p className="text-[#8F9AAA] flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-[#FAB800]" />
+                      <span>{orderDate}</span>
+                    </p>
+                    <p className="font-bold text-[#12213E]">
+                      Metode:{' '}
+                      {selectedOrderDetail.payment_method === 'TRANSFER'
+                        ? 'Transfer Bank'
+                        : selectedOrderDetail.payment_method || 'QRIS'}
+                    </p>
+                  </div>
+                  <span
+                    className={`px-3 py-1 rounded-full text-[11px] font-bold ${detailStatus.badge}`}
+                  >
+                    {detailStatus.label}
+                  </span>
+                </div>
+
+                {/* Alamat Pengiriman */}
+                {selectedOrderDetail.shipping_address && (
+                  <div className="bg-white p-4 rounded-xl border border-[#E8E1D3] space-y-1">
+                    <p className="font-bold text-[#12213E] flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-[#FAB800]" />
+                      <span>Alamat & Info Pengiriman</span>
+                    </p>
+                    <p className="text-[#2D3D59] leading-relaxed pl-5">
+                      {selectedOrderDetail.shipping_address}
+                    </p>
+                  </div>
+                )}
+
+                {/* Daftar Produk */}
+                <div className="bg-white p-4 rounded-xl border border-[#E8E1D3] space-y-3">
+                  <p className="font-bold text-[#12213E] flex items-center gap-1.5 border-b border-[#F0EAE0] pb-2.5">
+                    <Package className="w-3.5 h-3.5 text-[#FAB800]" />
+                    <span>Produk Dibeli</span>
+                  </p>
+
+                  <div className="space-y-3">
+                    {(selectedOrderDetail.items || []).map((item, idx) => {
+                      const imgs = normalizeProductImages(item);
+                      const lineTotal =
+                        Number(item.price || 0) * Number(item.quantity || 1);
+                      return (
+                        <div
+                          key={item.id || idx}
+                          className="flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img
+                              src={
+                                imgs[0] ||
+                                'https://images.unsplash.com/photo-1542838132-92c53300491e?w=200'
+                              }
+                              alt={item.product_name || item.name}
+                              className="w-12 h-12 rounded-xl object-cover bg-[#F5F1E8] border border-[#E8E1D3]"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-bold text-[#12213E] truncate">
+                                {item.product_name || item.name}
+                              </p>
+                              <p className="text-[#8F9AAA]">
+                                {item.quantity} x Rp{' '}
+                                {Number(item.price || 0).toLocaleString('id-ID')}
+                              </p>
+                            </div>
+                          </div>
+
+                          <span className="font-bold text-[#12213E] shrink-0">
+                            Rp {lineTotal.toLocaleString('id-ID')}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Rincian Biaya */}
+                <div className="bg-white p-4 rounded-xl border border-[#E8E1D3] space-y-2">
+                  <div className="flex items-center justify-between text-[#2D3D59]">
+                    <span>Subtotal Produk</span>
+                    <span className="font-semibold text-[#12213E]">
+                      Rp {itemsSubtotal.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[#2D3D59]">
+                    <span>Ongkos Kirim</span>
+                    <span className="font-semibold text-[#12213E]">
+                      {shippingCost === 0
+                        ? 'Gratis'
+                        : `Rp ${shippingCost.toLocaleString('id-ID')}`}
+                    </span>
+                  </div>
+                  <div className="pt-2 border-t border-[#F0EAE0] flex items-center justify-between text-sm font-extrabold text-[#12213E]">
+                    <span>Total Bayar</span>
+                    <span>Rp {orderTotal.toLocaleString('id-ID')}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Footer Modal */}
+              <div className="px-6 py-4 bg-white border-t border-[#E8E1D3] flex items-center justify-end gap-3">
+                {(selectedOrderDetail.status === 'unpaid' ||
+                  selectedOrderDetail.status === 'pending_payment') &&
+                  onPayNow && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ord = selectedOrderDetail;
+                        setSelectedOrderDetail(null);
+                        onPayNow(ord);
+                      }}
+                      className="px-5 py-2.5 rounded-xl bg-[#12213E] hover:bg-[#2D3D59] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer border-0"
+                    >
+                      <CreditCard className="w-3.5 h-3.5 text-[#FAB800]" />
+                      <span>Bayar Sekarang</span>
+                    </button>
+                  )}
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrderDetail(null)}
+                  className="px-5 py-2.5 rounded-xl border border-[#D0D5DD] text-xs font-bold text-[#12213E] hover:bg-[#F5F1E8] bg-white cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

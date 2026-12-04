@@ -244,7 +244,7 @@ export default function Pembeli({
     setCreatingOrder(true);
     try {
       const res = await api.post('/orders', {
-        payment_method: paymentMethod,
+        payment_method: String(paymentMethod || 'QRIS').trim(),
         shipping_address: fullShippingSummary,
         shipping_cost: shippingCalc.finalCost,
         shipping_courier: courierLabel,

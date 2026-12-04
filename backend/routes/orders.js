@@ -130,9 +130,23 @@ router.post('/', resolveUser, async (req, res) => {
     items = [],
   } = req.body;
 
-  const allowedPayments = ['QRIS', 'Transfer Bank'];
-  if (!allowedPayments.includes(payment_method)) {
-    return res.status(400).json({ error: 'Metode pembayaran hanya mendukung QRIS atau Transfer Bank.' });
+  const normalizedMethod = String(payment_method || '').trim().toLowerCase();
+  let finalPaymentMethod = null;
+
+  if (normalizedMethod === 'qris') {
+    finalPaymentMethod = 'QRIS';
+  } else if (
+    normalizedMethod === 'transfer bank' ||
+    normalizedMethod === 'transfer' ||
+    normalizedMethod === 'transfer_bank'
+  ) {
+    finalPaymentMethod = 'Transfer Bank';
+  }
+
+  if (!finalPaymentMethod) {
+    return res.status(400).json({
+      error: 'Metode pembayaran hanya mendukung QRIS atau Transfer Bank.',
+    });
   }
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'Keranjang belanja tidak boleh kosong.' });
@@ -190,7 +204,7 @@ router.post('/', resolveUser, async (req, res) => {
       [
         req.user.id,
         totalPrice,
-        payment_method,
+        finalPaymentMethod,
         shipping_address.trim(),
         cleanShippingCost,
         shipping_courier,

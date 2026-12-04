@@ -4,7 +4,6 @@ import { CheckCircle2, Building2, MapPin, Phone, X } from 'lucide-react';
 import StorefrontLayout from '../components/StorefrontLayout';
 import BerandaView from './BerandaView';
 import KatalogView from './KatalogView';
-import PesananSayaView from './PesananSayaView';
 import ProductOverview from './ProductOverview';
 import UserProfile from './userProfile';
 import KeranjangView from './KeranjangView';
@@ -51,7 +50,7 @@ export default function Pembeli({
   const [activeCheckoutOrder, setActiveCheckoutOrder] = useState(null);
   const [myOrders, setMyOrders] = useState([]);
 
-  // Modal Pembayaran Ulang dari Halaman Pesanan Saya
+  // Modal Pembayaran Ulang dari Tab Pesanan Saya
   const [paymentModalOrder, setPaymentModalOrder] = useState(null);
   const [confirmingPayment, setConfirmingPayment] = useState(false);
 
@@ -76,18 +75,18 @@ export default function Pembeli({
   }, [toastMessage]);
 
   useEffect(() => {
-  let active = true;
-  if ((activePage === 'orders' || activePage === 'profile') && user) {
-    api.get('/orders/my-orders')
-      .then((res) => {
-        if (active) setMyOrders(res.data);
-      })
-      .catch(console.error);
-  }
-  return () => {
-    active = false;
-  };
-}, [activePage, user]);
+    let active = true;
+    if ((activePage === 'orders' || activePage === 'profile') && user) {
+      api.get('/orders/my-orders')
+        .then((res) => {
+          if (active) setMyOrders(res.data);
+        })
+        .catch(console.error);
+    }
+    return () => {
+      active = false;
+    };
+  }, [activePage, user]);
 
   const handleNavigatePage = (targetPage) => {
     if ((targetPage === 'orders' || targetPage === 'profile') && !user) {
@@ -264,7 +263,6 @@ export default function Pembeli({
       };
       setActiveCheckoutOrder(orderPayload);
 
-      // Hapus item yang sudah di-checkout dari keranjang
       setCart((prev) => prev.filter((item) => !selectedCartIds.includes(item.id)));
       setSelectedCartIds([]);
       await onRefreshData();
@@ -451,16 +449,7 @@ export default function Pembeli({
         />
       )}
 
-      {/* 6. HALAMAN PESANAN SAYA */}
-      {activePage === 'orders' && (
-        <PesananSayaView
-          orders={myOrders}
-          onBackToKatalog={() => handleNavigatePage('katalog')}
-          onPayNow={(order) => setPaymentModalOrder(order)}
-        />
-      )}
-
-      {/* 7. HALAMAN PROFIL PENGGUNA */}
+      {/* 6. HALAMAN AKUN PENGGUNA (PROFIL SAYA, PESANAN SAYA & ALAMAT SAYA) */}
       {(activePage === 'profile' || activePage === 'orders') && user && (
         <UserProfile
           key={activePage}
@@ -480,7 +469,7 @@ export default function Pembeli({
         />
       )}
 
-      {/* MODAL PEMBAYARAN ULANG DARI RIWAYAT PESANAN */}
+      {/* MODAL PEMBAYARAN ULANG DARI TAB PESANAN SAYA */}
       <PaymentModal
         order={paymentModalOrder}
         bumdesProfile={bumdesProfile}
@@ -542,7 +531,7 @@ export default function Pembeli({
               </div>
             ) : (
               <ol className="space-y-2.5 text-xs text-[#2D3D59] list-decimal list-inside leading-relaxed">
-                <li>Lengkapi alamat utama di menu <strong>Profil & Alamat Saya</strong> agar ongkir terhitung otomatis.</li>
+                <li>Lengkapi alamat utama di menu <strong>Alamat Saya</strong> agar ongkir terhitung otomatis.</li>
                 <li>Pilih produk unggulan desa pada halaman <strong>Katalog</strong> dan masukkan ke keranjang.</li>
                 <li>Pilih metode pembayaran <strong>QRIS</strong> atau <strong>Transfer Bank</strong>, konfirmasi pembayaran, dan pesanan akan diverifikasi oleh Admin BUMDes.</li>
               </ol>

@@ -5,9 +5,7 @@ import {
 } from 'lucide-react';
 
 const PROMO_ANNOUNCEMENTS = [
-  'Diskon 15% untuk pembelian pertama! Kode: GLBARU',
   'Gratis Ongkir ke seluruh Pulau Jawa minimal belanja Rp 150.000',
-  'Dukung 100% produk asli pengrajin dan petani UMKM Nusantara',
 ];
 
 export default function Navbar({

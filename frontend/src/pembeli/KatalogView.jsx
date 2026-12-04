@@ -28,12 +28,22 @@ export default function KatalogView({
 }) {
   const pillCategories = categories.length > 0 ? categories : FALLBACK_CATEGORY_PILLS;
 
-  const sortedProducts = [...products].sort((a, b) => {
-    if (sortBy === 'newest') return Number(b.id) - Number(a.id);
-    if (sortBy === 'price-asc') return Number(a.price) - Number(b.price);
-    if (sortBy === 'price-desc') return Number(b.price) - Number(a.price);
-    return 0;
-  });
+  const q = (searchQuery || '').trim().toLowerCase();
+
+  const sortedProducts = [...products]
+    .filter((product) => {
+      if (!q) return true;
+      const name = String(product.name || '').toLowerCase();
+      const desc = String(product.description || '').toLowerCase();
+      const cat = String(product.category_name || '').toLowerCase();
+      return name.includes(q) || desc.includes(q) || cat.includes(q);
+    })
+    .sort((a, b) => {
+      if (sortBy === 'newest') return Number(b.id) - Number(a.id);
+      if (sortBy === 'price-asc') return Number(a.price) - Number(b.price);
+      if (sortBy === 'price-desc') return Number(b.price) - Number(a.price);
+      return 0;
+    });
 
   const activeCategoryObj = pillCategories.find(
     (c) => String(c.id) === String(selectedCategory)
@@ -129,7 +139,9 @@ export default function KatalogView({
       ) : sortedProducts.length === 0 ? (
         <div className="py-16 bg-white rounded-2xl border border-[#E8E1D3] text-center space-y-3">
           <p className="text-sm text-[#8F9AAA]">
-            Produk yang kamu cari belum ditemukan pada kategori ini.
+            {searchQuery
+              ? `Produk "${searchQuery}" tidak ditemukan.`
+              : 'Produk yang kamu cari tidak ditemukan pada kategori ini.'}
           </p>
           <button
             type="button"

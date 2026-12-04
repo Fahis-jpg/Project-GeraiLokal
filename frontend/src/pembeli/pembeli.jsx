@@ -76,18 +76,18 @@ export default function Pembeli({
   }, [toastMessage]);
 
   useEffect(() => {
-    let active = true;
-    if (activePage === 'orders' && user) {
-      api.get('/orders/my-orders')
-        .then((res) => {
-          if (active) setMyOrders(res.data);
-        })
-        .catch(console.error);
-    }
-    return () => {
-      active = false;
-    };
-  }, [activePage, user]);
+  let active = true;
+  if ((activePage === 'orders' || activePage === 'profile') && user) {
+    api.get('/orders/my-orders')
+      .then((res) => {
+        if (active) setMyOrders(res.data);
+      })
+      .catch(console.error);
+  }
+  return () => {
+    active = false;
+  };
+}, [activePage, user]);
 
   const handleNavigatePage = (targetPage) => {
     if ((targetPage === 'orders' || targetPage === 'profile') && !user) {
@@ -461,15 +461,22 @@ export default function Pembeli({
       )}
 
       {/* 7. HALAMAN PROFIL PENGGUNA */}
-      {activePage === 'profile' && user && (
+      {(activePage === 'profile' || activePage === 'orders') && user && (
         <UserProfile
+          key={activePage}
           user={user}
+          initialTab={activePage === 'orders' ? 'orders' : 'profile'}
+          orders={myOrders}
+          onPayNow={(order) => setPaymentModalOrder(order)}
           onProfileSaved={(updatedUser) => {
             resetShippingOverrides();
             if (onUserUpdated) onUserUpdated(updatedUser);
-            setToastMessage('Profil dan alamat pengiriman berhasil diperbarui');
+            setToastMessage('Data profil dan alamat berhasil diperbarui');
           }}
-          onBack={() => handleNavigatePage('beranda')}
+          onLogout={() => {
+            resetShippingOverrides();
+            onLogout();
+          }}
         />
       )}
 

@@ -1,698 +1,772 @@
 import { useState, useEffect } from 'react';
-import api from '../utils/api';
 import {
-  User, Phone, MapPin, CheckCircle2, ArrowLeft,
-  Truck, Save, ShieldCheck, AlertCircle, Loader2
+  User, FileText, MapPin, LogOut, Search,
+  CheckCircle2, AlertCircle, Eye, EyeOff, CreditCard
 } from 'lucide-react';
-import {
-  INDONESIAN_PROVINCES,
-  calculateShipping,
-  formatProfileAddress,
-  toTitleCaseRegion,
-} from '../utils/shippingUtils';
+import api from '../utils/api';
+import { normalizeProductImages } from '../utils/imageHelper';
 
-const WILAYAH_API = 'https://www.emsifa.com/api-wilayah-indonesia/api';
+// API Wilayah Indonesia (EMSIFA)
+const WILAYAH_BASE = 'https://www.emsifa.com/api-wilayah-indonesia/api';
 
-export default function UserProfile({ user, onProfileSaved, onBack }) {
-  const [form, setForm] = useState({
-    name: user?.name || '',
-    phone: user?.phone || '',
-    province: user?.province || '',
-    city: user?.city || '',
-    district: user?.district || '',
-    village: user?.village || '',
-    postal_code: user?.postal_code || '',
-    address: user?.address || '',
-  });
+const ORDER_STATUS_META = {
+  pending_payment: { label: 'Menunggu Pembayaran', badge: 'bg-[#FFF9CC] text-[#8A6300]' },
+  waiting_verification: { label: 'Menunggu Verifikasi', badge: 'bg-[#E0F2FE] text-[#0369A1]' },
+  processing: { label: 'Pesanan diproses', badge: 'bg-[#EEF2FF] text-[#3730A3]' },
+  shipped: { label: 'Dalam Pengiriman', badge: 'bg-[#FEF3C7] text-[#B45309]' },
+  completed: { label: 'Pesanan Selesai', badge: 'bg-[#ECFDF3] text-[#027A48]' },
+  cancelled: { label: 'Dibatalkan', badge: 'bg-[#FEF3F2] text-[#B42318]' },
+};
 
-  // Daftar opsi dropdown bertingkat
+export default function UserProfile({
+  user,
+  initialTab = 'profile', // 'profile' | 'orders' | 'address'
+  orders = [],
+  onPayNow,
+  onProfileSaved,
+  onLogout,
+}) {
+  const [activeTab, setActiveTab] = useState(initialTab);
+
+  // --- STATE TAB 1: PROFIL SAYA ---
+  const nameParts = (user?.name || '').trim().split(/\s+/);
+  const [firstName, setFirstName] = useState(nameParts[0] || '');
+  const [lastName, setLastName] = useState(nameParts.slice(1).join(' ') || '');
+  const [gender, setGender] = useState(user?.gender || 'Laki-laki');
+  const [phone, setPhone] = useState(user?.phone || '');
+  const [email] = useState(user?.email || '');
+  const [newPassword, setNewPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [avatarPreview, setAvatarPreview] = useState(user?.avatar_url || '');
+
+  // --- STATE TAB 2: PESANAN SAYA ---
+  const [orderSearch, setOrderSearch] = useState('');
+
+  // --- STATE TAB 3: ALAMAT SAYA (DROPDOWN WILAYAH BERJENJANG) ---
   const [provinces, setProvinces] = useState([]);
   const [regencies, setRegencies] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [villages, setVillages] = useState([]);
 
-  // Indikator loading tiap tingkat wilayah & cadangan input manual
-  const [loadingProfile, setLoadingProfile] = useState(true);
-  const [loadingRegencies, setLoadingRegencies] = useState(false);
-  const [loadingDistricts, setLoadingDistricts] = useState(false);
-  const [loadingVillages, setLoadingVillages] = useState(false);
-  const [useManualRegion, setUseManualRegion] = useState(false);
+  const [selectedProvId, setSelectedProvId] = useState('');
+  const [selectedRegId, setSelectedRegId] = useState('');
+  const [selectedDistId, setSelectedDistId] = useState('');
+
+  const [provinceName, setProvinceName] = useState(user?.province || '');
+  const [cityName, setCityName] = useState(user?.city || '');
+  const [districtName, setDistrictName] = useState(user?.district || '');
+  const [villageName, setVillageName] = useState(user?.village || '');
+  const [postalCode, setPostalCode] = useState(user?.postal_code || '');
+  const [detailAddress, setDetailAddress] = useState(user?.address || '');
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
 
-  // Muat profil pengguna sekaligus opsi dropdown berantai jika wilayah sebelumnya sudah tersimpan
+  // 1. Ambil daftar Provinsi saat komponen dimuat
   useEffect(() => {
     let active = true;
-
-    const initProfileAndRegions = async () => {
-      try {
-        const [profRes, provData] = await Promise.all([
-          api.get('/profile'),
-          fetch(`${WILAYAH_API}/provinces.json`).then((r) => r.json()),
-        ]);
-
-        if (!active) return;
-
-        const formattedProvs = (provData || []).map((item) => ({
-          id: item.id,
-          name: toTitleCaseRegion(item.name),
-        }));
-        setProvinces(formattedProvs);
-
-        const p = profRes.data?.data || user || {};
-        const initialForm = {
-          name: p.name || '',
-          phone: p.phone || '',
-          province: p.province || '',
-          city: p.city || '',
-          district: p.district || '',
-          village: p.village || '',
-          postal_code: p.postal_code || '',
-          address: p.address || '',
-        };
-        setForm(initialForm);
-
-        // Otomatis muat Kab/Kota, Kecamatan, & Desa jika profil sudah punya data tersimpan
-        const matchedProv = formattedProvs.find(
-          (item) => item.name.toLowerCase() === initialForm.province.trim().toLowerCase()
-        );
-        if (matchedProv) {
-          const regData = await fetch(`${WILAYAH_API}/regencies/${matchedProv.id}.json`).then((r) =>
-            r.json()
+    fetch(`${WILAYAH_BASE}/provinces.json`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !Array.isArray(data)) return;
+        setProvinces(data);
+        if (user?.province) {
+          const found = data.find(
+            (p) => p.name.toLowerCase() === user.province.toLowerCase()
           );
-          if (!active) return;
-
-          const formattedRegs = (regData || []).map((item) => ({
-            id: item.id,
-            name: toTitleCaseRegion(item.name),
-          }));
-          setRegencies(formattedRegs);
-
-          const matchedReg = formattedRegs.find(
-            (item) =>
-              item.name.toLowerCase() === initialForm.city.trim().toLowerCase() ||
-              item.name.toLowerCase().replace('kabupaten ', 'kab. ') ===
-                initialForm.city.trim().toLowerCase()
-          );
-          if (matchedReg) {
-            if (matchedReg.name !== initialForm.city) {
-              setForm((prev) => ({ ...prev, city: matchedReg.name }));
-            }
-
-            const distData = await fetch(`${WILAYAH_API}/districts/${matchedReg.id}.json`).then(
-              (r) => r.json()
-            );
-            if (!active) return;
-
-            const formattedDists = (distData || []).map((item) => ({
-              id: item.id,
-              name: toTitleCaseRegion(item.name),
-            }));
-            setDistricts(formattedDists);
-
-            const matchedDist = formattedDists.find(
-              (item) => item.name.toLowerCase() === initialForm.district.trim().toLowerCase()
-            );
-            if (matchedDist) {
-              const villData = await fetch(`${WILAYAH_API}/villages/${matchedDist.id}.json`).then(
-                (r) => r.json()
-              );
-              if (!active) return;
-
-              const formattedVills = (villData || []).map((item) => ({
-                id: item.id,
-                name: toTitleCaseRegion(item.name),
-              }));
-              setVillages(formattedVills);
-            }
-          }
+          if (found) setSelectedProvId(found.id);
         }
-      } catch {
-        if (active) setUseManualRegion(true);
-      } finally {
-        if (active) setLoadingProfile(false);
-      }
-    };
-
-    initProfileAndRegions();
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user?.province]);
 
-  const handleFieldChange = (field, value) => {
-    setForm((prev) => ({ ...prev, [field]: value }));
-    if (feedback.text) setFeedback({ type: '', text: '' });
-  };
-
-  // 1. Saat Provinsi dipilih -> muat Kabupaten/Kota
-  const handleProvinceSelect = async (selectedName) => {
-    setForm((prev) => ({
-      ...prev,
-      province: selectedName,
-      city: '',
-      district: '',
-      village: '',
-    }));
-    setRegencies([]);
-    setDistricts([]);
-    setVillages([]);
-    if (feedback.text) setFeedback({ type: '', text: '' });
-
-    const matched = provinces.find((p) => p.name === selectedName);
-    if (!matched) return;
-
-    setLoadingRegencies(true);
-    try {
-      const data = await fetch(`${WILAYAH_API}/regencies/${matched.id}.json`).then((r) =>
-        r.json()
-      );
-      setRegencies(
-        (data || []).map((item) => ({
-          id: item.id,
-          name: toTitleCaseRegion(item.name),
-        }))
-      );
-    } catch {
-      setUseManualRegion(true);
-    } finally {
-      setLoadingRegencies(false);
-    }
-  };
-
-  // 2. Saat Kabupaten/Kota dipilih -> muat Kecamatan
-  const handleCitySelect = async (selectedName) => {
-    setForm((prev) => ({
-      ...prev,
-      city: selectedName,
-      district: '',
-      village: '',
-    }));
-    setDistricts([]);
-    setVillages([]);
-    if (feedback.text) setFeedback({ type: '', text: '' });
-
-    const matched = regencies.find((r) => r.name === selectedName);
-    if (!matched) return;
-
-    setLoadingDistricts(true);
-    try {
-      const data = await fetch(`${WILAYAH_API}/districts/${matched.id}.json`).then((r) =>
-        r.json()
-      );
-      setDistricts(
-        (data || []).map((item) => ({
-          id: item.id,
-          name: toTitleCaseRegion(item.name),
-        }))
-      );
-    } catch {
-      setUseManualRegion(true);
-    } finally {
-      setLoadingDistricts(false);
-    }
-  };
-
-  // 3. Saat Kecamatan dipilih -> muat Desa/Kelurahan
-  const handleDistrictSelect = async (selectedName) => {
-    setForm((prev) => ({
-      ...prev,
-      district: selectedName,
-      village: '',
-    }));
-    setVillages([]);
-    if (feedback.text) setFeedback({ type: '', text: '' });
-
-    const matched = districts.find((d) => d.name === selectedName);
-    if (!matched) return;
-
-    setLoadingVillages(true);
-    try {
-      const data = await fetch(`${WILAYAH_API}/villages/${matched.id}.json`).then((r) =>
-        r.json()
-      );
-      setVillages(
-        (data || []).map((item) => ({
-          id: item.id,
-          name: toTitleCaseRegion(item.name),
-        }))
-      );
-    } catch {
-      setUseManualRegion(true);
-    } finally {
-      setLoadingVillages(false);
-    }
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    setFeedback({ type: '', text: '' });
-
-    try {
-      const res = await api.put('/profile', form);
-      if (res.data?.success) {
-        setFeedback({
-          type: 'success',
-          text: res.data.message || 'Profil dan alamat berhasil disimpan!',
-        });
-        if (onProfileSaved && res.data.data) {
-          onProfileSaved(res.data.data);
+  // 2. Ambil daftar Kabupaten/Kota saat Provinsi berubah
+  useEffect(() => {
+    if (!selectedProvId) return undefined;
+    let active = true;
+    fetch(`${WILAYAH_BASE}/regencies/${selectedProvId}.json`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !Array.isArray(data)) return;
+        setRegencies(data);
+        if (user?.city) {
+          const found = data.find(
+            (r) => r.name.toLowerCase() === user.city.toLowerCase()
+          );
+          if (found) setSelectedRegId(found.id);
         }
-      }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedProvId, user?.city]);
+
+  // 3. Ambil daftar Kecamatan saat Kabupaten/Kota berubah
+  useEffect(() => {
+    if (!selectedRegId) return undefined;
+    let active = true;
+    fetch(`${WILAYAH_BASE}/districts/${selectedRegId}.json`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !Array.isArray(data)) return;
+        setDistricts(data);
+        if (user?.district) {
+          const found = data.find(
+            (d) => d.name.toLowerCase() === user.district.toLowerCase()
+          );
+          if (found) setSelectedDistId(found.id);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedRegId, user?.district]);
+
+  // 4. Ambil daftar Desa/Kelurahan saat Kecamatan berubah
+  useEffect(() => {
+    if (!selectedDistId) return undefined;
+    let active = true;
+    fetch(`${WILAYAH_BASE}/villages/${selectedDistId}.json`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (active && Array.isArray(data)) setVillages(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedDistId]);
+
+  const visibleRegencies = selectedProvId ? regencies : [];
+  const visibleDistricts = selectedRegId ? districts : [];
+  const visibleVillages = selectedDistId ? villages : [];
+
+  const handleAvatarChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 1024 * 1024) {
+      setFeedback({ type: 'error', text: 'Ukuran gambar maksimal 1 MB.' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setAvatarPreview(reader.result);
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setFeedback({ type: '', text: '' });
+    setSaving(true);
+    try {
+      const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
+      const payload = {
+        name: fullName || user?.name,
+        gender,
+        phone: phone.trim(),
+        avatar_url: avatarPreview || user?.avatar_url,
+        ...(newPassword.trim() ? { password: newPassword.trim() } : {}),
+      };
+      const res = await api.put('/profile', payload);
+      const updated = res.data?.data || { ...user, ...payload };
+      setNewPassword('');
+      setFeedback({ type: 'success', text: 'Perubahan profil berhasil disimpan.' });
+      if (onProfileSaved) onProfileSaved(updated);
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: err.response?.data?.message || 'Gagal menyimpan perubahan profil.',
+        text: err.response?.data?.message || 'Gagal menyimpan profil.',
       });
     } finally {
       setSaving(false);
     }
   };
 
-  // Hitung kelengkapan profil (7 komponen)
-  const filledFields = [
-    form.name,
-    form.phone,
-    form.province,
-    form.city,
-    form.district,
-    form.village,
-    form.address,
-  ].filter((v) => String(v || '').trim().length > 0).length;
-  const completionPercent = Math.round((filledFields / 7) * 100);
+  const handleSaveAddress = async (e) => {
+    e.preventDefault();
+    setFeedback({ type: '', text: '' });
+    setSaving(true);
+    try {
+      const payload = {
+        name: user?.name,
+        phone: user?.phone,
+        province: provinceName,
+        city: cityName,
+        district: districtName,
+        village: villageName,
+        postal_code: postalCode.trim(),
+        address: detailAddress.trim(),
+      };
+      const res = await api.put('/profile', payload);
+      const updated = res.data?.data || { ...user, ...payload };
+      setFeedback({ type: 'success', text: 'Alamat pengiriman berhasil diperbarui.' });
+      if (onProfileSaved) onProfileSaved(updated);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err.response?.data?.message || 'Gagal menyimpan alamat.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  const shippingPreview = calculateShipping({
-    province: form.province,
-    city: form.city,
-    subtotal: 0,
-    courier: 'reguler',
+  const filteredOrders = orders.filter((ord) => {
+    if (!orderSearch.trim()) return true;
+    const q = orderSearch.toLowerCase();
+    const orderCode = `#gl${String(ord.id).padStart(6, '0')}`;
+    const itemMatch = (ord.items || []).some((it) =>
+      (it.product_name || it.name || '').toLowerCase().includes(q)
+    );
+    return orderCode.includes(q) || String(ord.id).includes(q) || itemMatch;
   });
 
-  const userInitial = (form.name || user?.name || 'U').charAt(0).toUpperCase();
+  const displayName = `${firstName} ${lastName}`.trim() || user?.name || 'Pengguna';
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Header Navigasi */}
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[#12213E]">Profil & Alamat Pengiriman</h1>
-          <p className="text-xs text-[#8F9AAA] mt-0.5">
-            Pilih wilayah bertingkat otomatis agar alamat pengiriman dan ongkir terhitung presisi.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-[#E8E1D3] hover:border-[#C9AB6D] text-xs font-semibold text-[#12213E] transition cursor-pointer"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Kembali Belanja</span>
-        </button>
-      </div>
-
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* KOLOM KIRI: RINGKASAN AKUN & PREVIEW ONGKIR */}
-        <div className="lg:col-span-4 space-y-5">
-          <div className="bg-white rounded-2xl border border-[#E8E1D3] p-6 shadow-2xs space-y-4">
-            <div className="flex items-center gap-3.5">
-              <div className="w-14 h-14 rounded-2xl bg-[#12213E] text-[#FAB800] font-extrabold text-xl flex items-center justify-center shrink-0">
-                {userInitial}
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-base font-bold text-[#12213E] truncate">
-                  {form.name || user?.name}
-                </h2>
-                <p className="text-xs text-[#8F9AAA] truncate">{user?.email}</p>
-                <span className="inline-flex items-center gap-1 mt-1 px-2.5 py-0.5 rounded-full bg-[#FFF9CC] text-[#12213E] text-[10px] font-bold uppercase">
-                  <ShieldCheck className="w-3 h-3 text-[#FAB800]" />
-                  {user?.role === 'admin_master'
-                    ? 'Admin Master'
-                    : user?.role === 'admin'
-                    ? 'Admin BUMDes'
-                    : 'Akun Pembeli'}
-                </span>
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-[#F5F1E8] space-y-2">
-              <div className="flex justify-between items-center text-xs">
-                <span className="font-medium text-[#53647C]">Kelengkapan Alamat</span>
-                <span className="font-bold text-[#12213E]">{completionPercent}%</span>
-              </div>
-              <div className="w-full h-2 rounded-full bg-[#F5F1E8] overflow-hidden">
-                <div
-                  style={{ width: `${completionPercent}%` }}
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    completionPercent === 100 ? 'bg-[#12B76A]' : 'bg-[#FAB800]'
-                  }`}
+        {/* SIDEBAR KIRI */}
+        <aside className="lg:col-span-3 bg-white rounded-2xl border border-[#E8E1D3] overflow-hidden shadow-2xs flex flex-col justify-between min-h-[420px]">
+          <div>
+            <div className="bg-[#12213E] px-5 py-5 flex items-center gap-3.5">
+              {avatarPreview ? (
+                <img
+                  src={avatarPreview}
+                  alt={displayName}
+                  className="w-11 h-11 rounded-full object-cover border-2 border-white/25 shrink-0"
                 />
-              </div>
-              <p className="text-[11px] text-[#8F9AAA]">
-                {completionPercent === 100
-                  ? 'Alamat utama lengkap dan siap dipakai untuk checkout cepat.'
-                  : 'Lengkapi pilihan Provinsi, Kabupaten/Kota, Kecamatan, Desa, dan detail alamat.'}
-              </p>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-[#12213E] text-white p-5 space-y-3 shadow-sm">
-            <div className="flex items-center gap-2 text-[#FAB800] text-xs font-bold uppercase tracking-wider">
-              <Truck className="w-4 h-4" />
-              <span>Estimasi Ongkir Otomatis</span>
-            </div>
-
-            {shippingPreview.hasDestination ? (
-              <div className="space-y-2 text-xs">
-                <p className="text-[#D0D5DD] leading-relaxed">
-                  Tujuan: <strong className="text-white">{formatProfileAddress(form)}</strong>
-                </p>
-                <div className="p-3 rounded-xl bg-white/10 border border-white/15 flex items-center justify-between">
-                  <div>
-                    <p className="text-[11px] text-[#DFCAA0]">{shippingPreview.zoneLabel}</p>
-                    <p className="text-[11px] text-white/75">
-                      Estimasi tiba {shippingPreview.estimatedDays}
-                    </p>
-                  </div>
-                  <span className="text-sm font-extrabold text-[#FAB800]">
-                    Rp {shippingPreview.baseCost.toLocaleString('id-ID')}
-                  </span>
-                </div>
-                <p className="text-[11px] text-[#DFCAA0]">
-                  *Gratis Ongkir otomatis untuk tujuan Pulau Jawa dengan belanja minimal Rp 150.000.
-                </p>
-              </div>
-            ) : (
-              <p className="text-xs text-[#D0D5DD] leading-relaxed">
-                Pilih <strong>Provinsi</strong> dan <strong>Kabupaten/Kota</strong> di formulir samping untuk melihat tarif pengiriman otomatis.
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* KOLOM KANAN: FORM BIODATA & WILAYAH BERTINGKAT */}
-        <div className="lg:col-span-8 bg-white rounded-2xl border border-[#E8E1D3] p-6 sm:p-7 shadow-2xs">
-          {loadingProfile ? (
-            <div className="py-12 flex items-center justify-center gap-2 text-xs text-[#8F9AAA]">
-              <Loader2 className="w-4 h-4 animate-spin text-[#FAB800]" />
-              <span>Memuat data profil & daftar wilayah...</span>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-5">
-              {feedback.text && (
-                <div
-                  className={`p-3.5 rounded-xl text-xs font-medium flex items-center gap-2 ${
-                    feedback.type === 'success'
-                      ? 'bg-[#ECFDF3] text-[#12B76A] border border-[#12B76A]/25'
-                      : 'bg-[#FFF2F1] text-[#D92D20] border border-[#D92D20]/25'
-                  }`}
-                >
-                  {feedback.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{feedback.text}</span>
+              ) : (
+                <div className="w-11 h-11 rounded-full bg-white text-[#12213E] flex items-center justify-center shrink-0">
+                  <User className="w-5 h-5" />
                 </div>
               )}
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-white truncate">{displayName}</p>
+                <p className="text-[11px] text-white/75 truncate">{email}</p>
+              </div>
+            </div>
 
-              {/* Bagian 1: Informasi Kontak */}
-              <div className="space-y-4">
-                <h3 className="text-sm font-bold text-[#12213E] flex items-center gap-2 border-b border-[#F5F1E8] pb-2">
-                  <User className="w-4 h-4 text-[#FAB800]" />
-                  <span>Informasi Kontak Penerima</span>
-                </h3>
+            <nav className="p-3 space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setFeedback({ type: '', text: '' });
+                  setActiveTab('profile');
+                }}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs transition cursor-pointer border-0 text-left ${
+                  activeTab === 'profile'
+                    ? 'font-bold text-[#12213E] bg-[#F7F4EC]'
+                    : 'font-medium text-[#8F9AAA] hover:text-[#12213E] bg-transparent'
+                }`}
+              >
+                <User className="w-4 h-4 shrink-0" />
+                <span>Profil Saya</span>
+              </button>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                      Nama Lengkap Penerima *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={form.name}
-                      onChange={(e) => handleFieldChange('name', e.target.value)}
-                      placeholder="Masukkan nama lengkap"
-                      className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                    />
+              <button
+                type="button"
+                onClick={() => {
+                  setFeedback({ type: '', text: '' });
+                  setActiveTab('orders');
+                }}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs transition cursor-pointer border-0 text-left ${
+                  activeTab === 'orders'
+                    ? 'font-bold text-[#12213E] bg-[#F7F4EC]'
+                    : 'font-medium text-[#8F9AAA] hover:text-[#12213E] bg-transparent'
+                }`}
+              >
+                <FileText className="w-4 h-4 shrink-0" />
+                <span>Pesanan Saya</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setFeedback({ type: '', text: '' });
+                  setActiveTab('address');
+                }}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs transition cursor-pointer border-0 text-left ${
+                  activeTab === 'address'
+                    ? 'font-bold text-[#12213E] bg-[#F7F4EC]'
+                    : 'font-medium text-[#8F9AAA] hover:text-[#12213E] bg-transparent'
+                }`}
+              >
+                <MapPin className="w-4 h-4 shrink-0" />
+                <span>Alamat Saya</span>
+              </button>
+            </nav>
+          </div>
+
+          <div className="p-5 pt-2">
+            <button
+              type="button"
+              onClick={onLogout}
+              className="w-full py-2.5 rounded-xl bg-[#D92D20] hover:bg-[#B42318] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer border-0"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Keluar</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* KONTEN KANAN */}
+        <section className="lg:col-span-9 bg-white rounded-2xl border border-[#E8E1D3] p-6 sm:p-8 shadow-2xs min-h-[420px]">
+          {feedback.text && (
+            <div
+              className={`mb-5 p-3.5 rounded-xl text-xs font-medium flex items-center gap-2 ${
+                feedback.type === 'success'
+                  ? 'bg-[#ECFDF3] border border-[#027A48]/25 text-[#027A48]'
+                  : 'bg-[#FEF3F2] border border-[#D92D20]/25 text-[#D92D20]'
+              }`}
+            >
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{feedback.text}</span>
+            </div>
+          )}
+
+          {/* TAB 1: PROFIL SAYA */}
+          {activeTab === 'profile' && (
+            <form onSubmit={handleSaveProfile} className="space-y-6">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-[#12213E]">
+                Profil Saya
+              </h1>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-7 items-start">
+                <div className="md:col-span-4 flex flex-col items-center text-center space-y-3">
+                  <div className="w-full aspect-square max-w-[210px] rounded-xl bg-[#D9D9D9] overflow-hidden flex items-center justify-center">
+                    {avatarPreview ? (
+                      <img
+                        src={avatarPreview}
+                        alt="Avatar"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <User className="w-20 h-20 text-white stroke-[1.5]" />
+                    )}
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                      Nomor Telepon / WhatsApp *
-                    </label>
-                    <div className="relative">
-                      <Phone className="w-3.5 h-3.5 text-[#8F9AAA] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <label className="w-full max-w-[210px] py-2 rounded-lg border border-[#12213E] text-xs font-bold text-[#12213E] hover:bg-[#F7F4EC] transition cursor-pointer">
+                    Pilih Gambar
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png"
+                      onChange={handleAvatarChange}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <div className="text-[10px] text-[#8F9AAA] leading-relaxed">
+                    <p>Ukuran gambar: Maksimal 1 MB</p>
+                    <p>Format gambar: .JPEG .PNG</p>
+                  </div>
+                </div>
+
+                <div className="md:col-span-8 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                        Nama Depan
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] focus:outline-none focus:border-[#12213E]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                        Nama Belakang
+                      </label>
+                      <input
+                        type="text"
+                        value={lastName}
+                        onChange={(e) => setLastName(e.target.value)}
+                        className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] focus:outline-none focus:border-[#12213E]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                        Jenis Kelamin
+                      </label>
+                      <select
+                        value={gender}
+                        onChange={(e) => setGender(e.target.value)}
+                        className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] bg-white focus:outline-none focus:border-[#12213E]"
+                      >
+                        <option value="Laki-laki">Laki-laki</option>
+                        <option value="Perempuan">Perempuan</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                        Nomor Telepon
+                      </label>
                       <input
                         type="tel"
-                        required
-                        value={form.phone}
-                        onChange={(e) => handleFieldChange('phone', e.target.value)}
-                        placeholder="Contoh: 081234567890"
-                        className="w-full h-10 pl-9 pr-3.5 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
+                        placeholder="+62 812-5536-0988"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] focus:outline-none focus:border-[#12213E]"
                       />
                     </div>
                   </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                      Email
+                    </label>
+                    <input
+                      type="email"
+                      value={email}
+                      readOnly
+                      className="w-full h-10 px-3.5 rounded-xl border border-[#E8E1D3] bg-[#F9FAFB] text-xs text-[#2D3D59]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                      Kata Sandi
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        placeholder="•••••• (kosongkan jika tidak ingin mengubah)"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        className="w-full h-10 px-3.5 pr-10 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] focus:outline-none focus:border-[#12213E]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8F9AAA] bg-transparent border-0 cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="px-7 py-2.5 rounded-xl bg-[#12213E] hover:bg-[#2D3D59] disabled:opacity-60 text-white text-xs font-bold transition cursor-pointer border-0"
+                    >
+                      {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* TAB 2: PESANAN SAYA */}
+          {activeTab === 'orders' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <h1 className="text-xl sm:text-2xl font-extrabold text-[#12213E]">
+                  Pesanan Saya
+                </h1>
+
+                <div className="relative w-full sm:w-64">
+                  <input
+                    type="text"
+                    placeholder="Cari pesanan"
+                    value={orderSearch}
+                    onChange={(e) => setOrderSearch(e.target.value)}
+                    className="w-full h-9 pl-3.5 pr-9 rounded-lg border border-[#D0D5DD] text-xs text-[#12213E] focus:outline-none focus:border-[#12213E]"
+                  />
+                  <Search className="w-4 h-4 text-[#12213E] absolute right-3 top-1/2 -translate-y-1/2" />
                 </div>
               </div>
 
-              {/* Bagian 2: Alamat Pengiriman Utama (Dropdown Bertingkat) */}
-              <div className="space-y-4 pt-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F5F1E8] pb-2">
-                  <h3 className="text-sm font-bold text-[#12213E] flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-[#FAB800]" />
-                    <span>Alamat Pengiriman Utama</span>
-                  </h3>
+              {filteredOrders.length === 0 ? (
+                <div className="py-12 text-center text-xs text-[#8F9AAA]">
+                  Belum ada riwayat pesanan yang ditemukan.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {filteredOrders.map((order) => {
+                    const statusInfo = ORDER_STATUS_META[order.status] || {
+                      label: order.status || 'Pesanan diproses',
+                      badge: 'bg-[#F5F1E8] text-[#12213E]',
+                    };
+                    const orderNumber = `#GL${String(order.id).padStart(6, '0')}`;
 
-                  <button
-                    type="button"
-                    onClick={() => setUseManualRegion((prev) => !prev)}
-                    className="text-[11px] font-medium text-[#2D3D59] hover:text-[#12213E] underline cursor-pointer bg-transparent border-0 p-0"
+                    return (
+                      <div
+                        key={order.id}
+                        className="rounded-2xl border border-[#E8E1D3] p-5 space-y-4 hover:border-[#12213E]/40 transition"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#F0EAE0] pb-3.5">
+                          <div className="flex flex-wrap items-center gap-6 sm:gap-10">
+                            <div>
+                              <p className="text-xs font-bold text-[#12213E]">
+                                Nomor Pesanan
+                              </p>
+                              <p className="text-xs font-semibold text-[#2D3D59] mt-0.5 font-mono">
+                                {orderNumber}
+                              </p>
+                            </div>
+
+                            <div>
+                              <p className="text-xs font-bold text-[#12213E]">
+                                Status Pesanan
+                              </p>
+                              <span
+                                className={`inline-block mt-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${statusInfo.badge}`}
+                              >
+                                {statusInfo.label}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="text-right">
+                            <p className="text-[11px] text-[#8F9AAA]">Total Bayar</p>
+                            <p className="text-sm font-extrabold text-[#12213E]">
+                              Rp {Number(order.total_amount).toLocaleString('id-ID')}
+                            </p>
+                          </div>
+                        </div>
+
+                        {Array.isArray(order.items) && order.items.length > 0 && (
+                          <div className="space-y-2.5">
+                            {order.items.map((item, idx) => {
+                              const imgs = normalizeProductImages(item);
+                              return (
+                                <div
+                                  key={item.id || idx}
+                                  className="flex items-center justify-between gap-3 text-xs"
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <img
+                                      src={
+                                        imgs[0] ||
+                                        'https://images.unsplash.com/photo-1542838132-92c53300491e?w=200'
+                                      }
+                                      alt={item.product_name || item.name}
+                                      className="w-11 h-11 rounded-lg object-cover bg-[#F5F1E8] border border-[#E8E1D3]"
+                                    />
+                                    <div className="min-w-0">
+                                      <p className="font-bold text-[#12213E] truncate">
+                                        {item.product_name || item.name}
+                                      </p>
+                                      <p className="text-[#8F9AAA]">
+                                        {item.quantity} x Rp{' '}
+                                        {Number(item.price).toLocaleString('id-ID')}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {order.status === 'pending_payment' && onPayNow && (
+                          <div className="pt-2 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => onPayNow(order)}
+                              className="px-4 py-2 rounded-xl bg-[#12213E] hover:bg-[#2D3D59] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer border-0"
+                            >
+                              <CreditCard className="w-3.5 h-3.5 text-[#FAB800]" />
+                              <span>Bayar Sekarang</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: ALAMAT SAYA (DROPDOWN WILAYAH BERJENJANG) */}
+          {activeTab === 'address' && (
+            <form onSubmit={handleSaveAddress} className="space-y-5">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-[#12213E]">
+                Alamat Saya
+              </h1>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                    Provinsi
+                  </label>
+                  <select
+                    required
+                    value={selectedProvId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      const found = provinces.find((p) => p.id === id);
+                      setSelectedProvId(id);
+                      setProvinceName(found ? found.name : '');
+                      setRegencies([]);
+                      setSelectedRegId('');
+                      setCityName('');
+                      setDistricts([]);
+                      setSelectedDistId('');
+                      setDistrictName('');
+                      setVillages([]);
+                      setVillageName('');
+                    }}
+                    className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] bg-white focus:outline-none focus:border-[#12213E]"
                   >
-                    {useManualRegion ? 'Gunakan Pilihan Otomatis' : 'Ketik Wilayah Manual'}
-                  </button>
+                    <option value="">
+                      {provinceName || 'Pilih Provinsi'}
+                    </option>
+                    {provinces.map((prov) => (
+                      <option key={prov.id} value={prov.id}>
+                        {prov.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {!useManualRegion ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* 1. Provinsi */}
-                    <div>
-                      <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                        1. Provinsi *
-                      </label>
-                      <select
-                        required
-                        value={form.province}
-                        onChange={(e) => handleProvinceSelect(e.target.value)}
-                        className="w-full h-10 px-3 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                      >
-                        <option value="">-- Pilih Provinsi --</option>
-                        {(provinces.length > 0
-                          ? provinces
-                          : INDONESIAN_PROVINCES.map((name, i) => ({ id: i, name }))
-                        ).map((prov) => (
-                          <option key={prov.id} value={prov.name}>
-                            {prov.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* 2. Kabupaten / Kota */}
-                    <div>
-                      <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                        2. Kabupaten / Kota *
-                      </label>
-                      <select
-                        required
-                        disabled={!form.province || loadingRegencies}
-                        value={form.city}
-                        onChange={(e) => handleCitySelect(e.target.value)}
-                        className="w-full h-10 px-3 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] disabled:bg-[#F5F1E8] disabled:text-[#8F9AAA] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                      >
-                        <option value="">
-                          {!form.province
-                            ? '-- Pilih Provinsi Dulu --'
-                            : loadingRegencies
-                            ? 'Memuat Kabupaten/Kota...'
-                            : '-- Pilih Kabupaten / Kota --'}
-                        </option>
-                        {regencies.map((reg) => (
-                          <option key={reg.id} value={reg.name}>
-                            {reg.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* 3. Kecamatan */}
-                    <div>
-                      <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                        3. Kecamatan *
-                      </label>
-                      <select
-                        required
-                        disabled={!form.city || loadingDistricts}
-                        value={form.district}
-                        onChange={(e) => handleDistrictSelect(e.target.value)}
-                        className="w-full h-10 px-3 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] disabled:bg-[#F5F1E8] disabled:text-[#8F9AAA] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                      >
-                        <option value="">
-                          {!form.city
-                            ? '-- Pilih Kab/Kota Dulu --'
-                            : loadingDistricts
-                            ? 'Memuat Kecamatan...'
-                            : '-- Pilih Kecamatan --'}
-                        </option>
-                        {districts.map((dist) => (
-                          <option key={dist.id} value={dist.name}>
-                            {dist.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* 4. Desa / Kelurahan */}
-                    <div>
-                      <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                        4. Desa / Kelurahan *
-                      </label>
-                      <select
-                        required
-                        disabled={!form.district || loadingVillages}
-                        value={form.village}
-                        onChange={(e) => handleFieldChange('village', e.target.value)}
-                        className="w-full h-10 px-3 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] disabled:bg-[#F5F1E8] disabled:text-[#8F9AAA] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                      >
-                        <option value="">
-                          {!form.district
-                            ? '-- Pilih Kecamatan Dulu --'
-                            : loadingVillages
-                            ? 'Memuat Desa/Kelurahan...'
-                            : '-- Pilih Desa / Kelurahan --'}
-                        </option>
-                        {villages.map((vill) => (
-                          <option key={vill.id} value={vill.name}>
-                            {vill.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                ) : (
-                  /* Mode Input Manual Cadangan (Jika Offline) */
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                        Provinsi *
-                      </label>
-                      <select
-                        required
-                        value={form.province}
-                        onChange={(e) => handleFieldChange('province', e.target.value)}
-                        className="w-full h-10 px-3 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                      >
-                        <option value="">-- Pilih Provinsi --</option>
-                        {INDONESIAN_PROVINCES.map((prov) => (
-                          <option key={prov} value={prov}>
-                            {prov}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                        Kabupaten / Kota *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={form.city}
-                        onChange={(e) => handleFieldChange('city', e.target.value)}
-                        placeholder="Contoh: Kabupaten Sidoarjo"
-                        className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                        Kecamatan *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={form.district}
-                        onChange={(e) => handleFieldChange('district', e.target.value)}
-                        placeholder="Contoh: Prambon"
-                        className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                        Desa / Kelurahan *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={form.village}
-                        onChange={(e) => handleFieldChange('village', e.target.value)}
-                        placeholder="Contoh: Jatikalang"
-                        className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* 5. Kode Pos & 6. Detail Alamat */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="sm:col-span-1">
-                    <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                      5. Kode Pos
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={10}
-                      value={form.postal_code}
-                      onChange={(e) => handleFieldChange('postal_code', e.target.value)}
-                      placeholder="Contoh: 61264"
-                      className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-[#2D3D59] mb-1.5">
-                      6. Detail Alamat (Dusun / Nama Jalan, RT/RW, Nomor Rumah) *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={form.address}
-                      onChange={(e) => handleFieldChange('address', e.target.value)}
-                      placeholder="Contoh: Dsn. Jati Dukuh, RT 02 / RW 01, No. 15"
-                      className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] bg-[#FFFDF8] text-xs text-[#12213E] focus:outline-none focus:border-[#2D3D59]"
-                    />
-                  </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                    Kabupaten/Kota
+                  </label>
+                  <select
+                    required
+                    disabled={!selectedProvId && visibleRegencies.length === 0}
+                    value={selectedRegId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      const found = visibleRegencies.find((r) => r.id === id);
+                      setSelectedRegId(id);
+                      setCityName(found ? found.name : '');
+                      setDistricts([]);
+                      setSelectedDistId('');
+                      setDistrictName('');
+                      setVillages([]);
+                      setVillageName('');
+                    }}
+                    className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] bg-white disabled:bg-[#F9FAFB] focus:outline-none focus:border-[#12213E]"
+                  >
+                    <option value="">
+                      {cityName || 'Pilih Kabupaten/Kota'}
+                    </option>
+                    {visibleRegencies.map((reg) => (
+                      <option key={reg.id} value={reg.id}>
+                        {reg.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
-              <div className="pt-2 flex justify-end">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                    Kecamatan
+                  </label>
+                  <select
+                    disabled={!selectedRegId && visibleDistricts.length === 0}
+                    value={selectedDistId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      const found = visibleDistricts.find((d) => d.id === id);
+                      setSelectedDistId(id);
+                      setDistrictName(found ? found.name : '');
+                      setVillages([]);
+                      setVillageName('');
+                    }}
+                    className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] bg-white disabled:bg-[#F9FAFB] focus:outline-none focus:border-[#12213E]"
+                  >
+                    <option value="">
+                      {districtName || 'Pilih Kecamatan'}
+                    </option>
+                    {visibleDistricts.map((dist) => (
+                      <option key={dist.id} value={dist.id}>
+                        {dist.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                    Desa/Kelurahan
+                  </label>
+                  <select
+                    disabled={!selectedDistId && visibleVillages.length === 0}
+                    value={villageName}
+                    onChange={(e) => setVillageName(e.target.value)}
+                    className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] bg-white disabled:bg-[#F9FAFB] focus:outline-none focus:border-[#12213E]"
+                  >
+                    <option value="">
+                      {villageName || 'Pilih Desa/Kelurahan'}
+                    </option>
+                    {visibleVillages.map((vil) => (
+                      <option key={vil.id} value={vil.name}>
+                        {vil.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                    Kode Pos
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={5}
+                    placeholder="61264"
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value.replace(/\D/g, ''))}
+                    className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] focus:outline-none focus:border-[#12213E]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                  Detail Alamat
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Nama jalan, nomor rumah, RT/RW, patokan"
+                  value={detailAddress}
+                  onChange={(e) => setDetailAddress(e.target.value)}
+                  className="w-full h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs text-[#12213E] focus:outline-none focus:border-[#12213E]"
+                />
+              </div>
+
+              <div className="pt-2">
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#12213E] hover:bg-[#2D3D59] disabled:opacity-60 text-white text-xs font-semibold transition cursor-pointer border-0"
+                  className="px-7 py-2.5 rounded-xl bg-[#12213E] hover:bg-[#2D3D59] disabled:opacity-60 text-white text-xs font-bold transition cursor-pointer border-0"
                 >
-                  <Save className="w-4 h-4 text-[#FAB800]" />
-                  <span>{saving ? 'Menyimpan...' : 'Simpan Profil & Alamat'}</span>
+                  {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
                 </button>
               </div>
             </form>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

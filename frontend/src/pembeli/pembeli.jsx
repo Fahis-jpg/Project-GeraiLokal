@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import api from '../utils/api';
 import { CheckCircle2, Building2, MapPin, Phone, X } from 'lucide-react';
 import StorefrontLayout from '../components/StorefrontLayout';
@@ -10,6 +10,16 @@ import KeranjangView from './KeranjangView';
 import CheckoutFlowView from './CheckoutFlowView';
 import PaymentModal from './PaymentModal';
 import { calculateShipping, formatProfileAddress } from '../utils/shippingUtils';
+
+function readStoredCart(storageKey) {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function Pembeli({
   user,
@@ -35,9 +45,14 @@ export default function Pembeli({
   const [infoModal, setInfoModal] = useState(null);
   const [toastMessage, setToastMessage] = useState('');
 
-  // Keranjang & Pilihan Item Checkout
-  const [cart, setCart] = useState([]);
-  const [selectedCartIds, setSelectedCartIds] = useState([]);
+  // Keranjang persisten di localStorage agar tidak hilang saat refresh
+  const cartStorageKey = user?.id ? `gl_cart_user_${user.id}` : 'gl_cart_guest';
+  const [prevUserId, setPrevUserId] = useState(user?.id ?? null);
+  const [cart, setCart] = useState(() => readStoredCart(cartStorageKey));
+  const [selectedCartIds, setSelectedCartIds] = useState(() =>
+    readStoredCart(cartStorageKey).map((item) => item.id)
+  );
+
   const [customProvince, setCustomProvince] = useState(null);
   const [customCity, setCustomCity] = useState(null);
   const [customAddress, setCustomAddress] = useState(null);
@@ -49,6 +64,7 @@ export default function Pembeli({
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [activeCheckoutOrder, setActiveCheckoutOrder] = useState(null);
   const [myOrders, setMyOrders] = useState([]);
+  const [unpaidOrdersCount, setUnpaidOrdersCount] = useState(0);
 
   // Modal Pembayaran Ulang dari Tab Pesanan Saya
   const [paymentModalOrder, setPaymentModalOrder] = useState(null);
@@ -68,25 +84,97 @@ export default function Pembeli({
     setCustomIsEditing(null);
   };
 
+  // Sinkronkan keranjang saat akun login/logout berubah (gabungkan keranjang guest ke akun jika ada)
+  const currentUserId = user?.id ?? null;
+  if (currentUserId !== prevUserId) {
+    setPrevUserId(currentUserId);
+    if (currentUserId) {
+      const userCart = readStoredCart(`gl_cart_user_${currentUserId}`);
+      const guestCart = readStoredCart('gl_cart_guest');
+
+      if (guestCart.length > 0) {
+        const merged = [...userCart];
+        for (const gItem of guestCart) {
+          const idx = merged.findIndex((x) => x.id === gItem.id);
+          if (idx >= 0) {
+            merged[idx] = {
+              ...merged[idx],
+              quantity: Math.min(
+                merged[idx].quantity + gItem.quantity,
+                Number(gItem.stock || merged[idx].stock || 99)
+              ),
+            };
+          } else {
+            merged.push(gItem);
+          }
+        }
+        localStorage.removeItem('gl_cart_guest');
+        setCart(merged);
+        setSelectedCartIds(merged.map((x) => x.id));
+      } else {
+        setCart(userCart);
+        setSelectedCartIds(userCart.map((x) => x.id));
+      }
+    } else {
+      const guestCart = readStoredCart('gl_cart_guest');
+      setCart(guestCart);
+      setSelectedCartIds(guestCart.map((x) => x.id));
+    }
+  }
+
+  // Simpan setiap perubahan keranjang ke localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(cartStorageKey, JSON.stringify(cart));
+    } catch (err) {
+      console.error('Gagal menyimpan keranjang:', err);
+    }
+  }, [cart, cartStorageKey]);
+
   useEffect(() => {
     if (!toastMessage) return undefined;
-    const timer = setTimeout(() => setToastMessage(''), 3000);
+    const timer = setTimeout(() => setToastMessage(''), 3200);
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  useEffect(() => {
-    let active = true;
-    if ((activePage === 'orders' || activePage === 'profile') && user) {
-      api.get('/orders/my-orders')
-        .then((res) => {
-          if (active) setMyOrders(res.data);
-        })
-        .catch(console.error);
+  const refreshUserOrders = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await api.get('/orders/my-orders');
+      const list = Array.isArray(res.data) ? res.data : [];
+      setMyOrders(list);
+      const unpaid = list.filter(
+        (o) => String(o.status || '').toLowerCase() === 'unpaid'
+      ).length;
+      setUnpaidOrdersCount(unpaid);
+    } catch (err) {
+      console.error(err);
     }
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+
+    api.get('/orders/my-orders')
+      .then((res) => {
+        if (!active) return;
+        const list = Array.isArray(res.data) ? res.data : [];
+        setMyOrders(list);
+        const unpaid = list.filter(
+          (o) => String(o.status || '').toLowerCase() === 'unpaid'
+        ).length;
+        setUnpaidOrdersCount(unpaid);
+      })
+      .catch(console.error);
+
     return () => {
       active = false;
     };
   }, [activePage, user]);
+
+  const displayedOrders = user ? myOrders : [];
+  const displayedUnpaidCount = user ? unpaidOrdersCount : 0;
 
   const handleNavigatePage = (targetPage) => {
     if ((targetPage === 'orders' || targetPage === 'profile') && !user) {
@@ -265,6 +353,7 @@ export default function Pembeli({
 
       setCart((prev) => prev.filter((item) => !selectedCartIds.includes(item.id)));
       setSelectedCartIds([]);
+      await refreshUserOrders();
       await onRefreshData();
       return orderPayload;
     } catch (err) {
@@ -280,6 +369,7 @@ export default function Pembeli({
     setConfirmingPayment(true);
     try {
       await api.post(`/orders/${activeCheckoutOrder.id}/pay`);
+      await refreshUserOrders();
       await onRefreshData();
       return true;
     } catch (err) {
@@ -297,8 +387,7 @@ export default function Pembeli({
       await api.post(`/orders/${paymentModalOrder.id}/pay`);
       setPaymentModalOrder(null);
       setToastMessage('Konfirmasi pembayaran terkirim! Menunggu verifikasi Admin BUMDes.');
-      const ordersRes = await api.get('/orders/my-orders');
-      setMyOrders(ordersRes.data);
+      await refreshUserOrders();
       setActivePage('orders');
       await onRefreshData();
     } catch (err) {
@@ -316,6 +405,7 @@ export default function Pembeli({
       navbarProps={{
         user,
         activePage,
+        unpaidOrdersCount: displayedUnpaidCount,
         searchQuery,
         onSearchQueryChange: setSearchQuery,
         onSearchSubmit: handleSearchSubmit,
@@ -330,10 +420,10 @@ export default function Pembeli({
         },
       }}
     >
-      {/* TOAST NOTIFIKASI */}
+      {/* TOAST NOTIFIKASI DI TENGAH BAWAH */}
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 bg-[#12213E] text-white px-4 py-3 rounded-xl shadow-lg border border-white/15 text-xs font-medium">
-          <CheckCircle2 className="w-4 h-4 text-[#FAB800] shrink-0" />
+        <div className="fixed bottom-7 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-[#12213E] text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-[#FAB800]/50 text-xs sm:text-sm font-semibold max-w-[92vw]">
+          <CheckCircle2 className="w-5 h-5 text-[#FAB800] shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
@@ -455,7 +545,7 @@ export default function Pembeli({
           key={activePage}
           user={user}
           initialTab={activePage === 'orders' ? 'orders' : 'profile'}
-          orders={myOrders}
+          orders={displayedOrders}
           onPayNow={(order) => setPaymentModalOrder(order)}
           onProfileSaved={(updatedUser) => {
             resetShippingOverrides();

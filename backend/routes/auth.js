@@ -12,7 +12,7 @@ const getCookieOptions = () => {
     httpOnly: true,
     secure: isProd,
     sameSite: isProd ? 'none' : 'lax',
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 hari
+    maxAge: 10 * 60 * 1000, // 10 menit
     path: '/',
   };
 };
@@ -117,7 +117,7 @@ router.post('/login', async (req, res) => {
     const token = jwt.sign(
       { id: user.id, role: user.role },
       process.env.JWT_SECRET,
-      { expiresIn: '7d' }
+      { expiresIn: '10m' }
     );
 
     const safeUser = {

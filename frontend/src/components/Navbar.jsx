@@ -11,6 +11,7 @@ const PROMO_ANNOUNCEMENTS = [
 export default function Navbar({
   user,
   activePage,
+  unpaidOrdersCount = 0,
   searchQuery,
   onSearchQueryChange,
   onSearchSubmit,
@@ -106,15 +107,19 @@ export default function Navbar({
             </button>
 
             <button
-              type="button"
-              onClick={() => onNavigatePage('orders')}
-              className={`transition cursor-pointer bg-transparent border-0 p-0 ${
-                activePage === 'orders'
-                  ? 'font-bold text-[#12213E]'
-                  : 'font-medium text-[#2D3D59] hover:text-[#12213E]'
-              }`}
-            >
-              Pesanan Saya
+                type="button"
+                onClick={() => onNavigatePage('orders')}
+                className="relative inline-flex items-center gap-1.5 ... "
+                >
+                <span>Pesanan Saya</span>
+                {unpaidOrdersCount > 0 && (
+                    <span
+                    title={`${unpaidOrdersCount} pesanan menunggu pembayaran`}
+                    className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full bg-[#D92D20] text-white text-[10px] font-extrabold leading-none shadow-2xs"
+                    >
+                    {unpaidOrdersCount}
+                    </span>
+                )}
             </button>
           </nav>
 

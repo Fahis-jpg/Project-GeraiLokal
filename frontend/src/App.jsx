@@ -1,9 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import api from './utils/api';
 import AdminWorkspace from './admin/AdminWorkspace';
 import Pembeli from './pembeli/pembeli';
 import Login from './auth/Login';
 import Register from './auth/Register';
+
+const IDLE_TIMEOUT_MS = 10 * 60 * 1000; // 10 menit
+const LAST_ACTIVE_KEY = 'gl_last_active_at';
 
 function extractArray(payload, key) {
   if (Array.isArray(payload)) return payload;
@@ -24,6 +27,24 @@ export default function App() {
   const [authMode, setAuthMode] = useState('login');
   const [loginNotice, setLoginNotice] = useState('');
 
+  const handleLogout = useCallback(async (expiredNotice = '') => {
+    try {
+      await api.post('/auth/logout');
+    } catch (err) {
+      console.error('Gagal logout:', err);
+    } finally {
+      localStorage.removeItem('gl_access_token');
+      localStorage.removeItem(LAST_ACTIVE_KEY);
+      setUser(null);
+      setViewMode('storefront');
+      if (expiredNotice) {
+        setLoginNotice(expiredNotice);
+        setAuthMode('login');
+        setShowAuthModal(true);
+      }
+    }
+  }, []);
+
   const loadFullUserProfile = async (fallbackUser) => {
     try {
       const profRes = await api.get('/profile');
@@ -42,16 +63,30 @@ export default function App() {
     let active = true;
 
     const init = async () => {
-      try {
-        const authRes = await api.get('/auth/me');
-        if (active && authRes.data?.success) {
-          const fullUser = await loadFullUserProfile(authRes.data.data);
-          if (active && (fullUser.role === 'admin' || fullUser.role === 'admin_master')) {
-            setViewMode('admin');
-          }
+      // Cek apakah sesi sudah melewati batas 10 menit tidak dikunjungi sebelum memulihkan login
+      const lastActive = Number(localStorage.getItem(LAST_ACTIVE_KEY) || 0);
+      if (lastActive && Date.now() - lastActive > IDLE_TIMEOUT_MS) {
+        localStorage.removeItem('gl_access_token');
+        localStorage.removeItem(LAST_ACTIVE_KEY);
+        try {
+          await api.post('/auth/logout');
+        } catch {
+          // Abaikan error logout awal
         }
-      } catch {
         if (active) setUser(null);
+      } else {
+        try {
+          const authRes = await api.get('/auth/me');
+          if (active && authRes.data?.success) {
+            localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
+            const fullUser = await loadFullUserProfile(authRes.data.data);
+            if (active && (fullUser.role === 'admin' || fullUser.role === 'admin_master')) {
+              setViewMode('admin');
+            }
+          }
+        } catch {
+          if (active) setUser(null);
+        }
       }
 
       const [catRes, prodRes, profileRes] = await Promise.allSettled([
@@ -83,6 +118,47 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // Pantau aktivitas & waktu tidak mengunjungi halaman selama 10 menit
+  useEffect(() => {
+    if (!user) return undefined;
+
+    const checkSessionExpired = () => {
+      const lastActive = Number(localStorage.getItem(LAST_ACTIVE_KEY) || 0);
+      if (lastActive && Date.now() - lastActive > IDLE_TIMEOUT_MS) {
+        handleLogout('Sesi Anda telah berakhir karena tidak aktif selama 10 menit. Silakan masuk kembali.');
+        return true;
+      }
+      return false;
+    };
+
+    if (checkSessionExpired()) return undefined;
+    localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
+
+    const recordActivity = () => {
+      if (!checkSessionExpired()) {
+        localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
+      }
+    };
+
+    const events = ['mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
+    events.forEach((evt) => window.addEventListener(evt, recordActivity, { passive: true }));
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkSessionExpired();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const interval = setInterval(checkSessionExpired, 15 * 1000);
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, recordActivity));
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      clearInterval(interval);
+    };
+  }, [user, handleLogout]);
 
   const refreshAllData = async () => {
     const [catRes, prodRes, profileRes] = await Promise.allSettled([
@@ -145,18 +221,6 @@ export default function App() {
     }
   };
 
-  const handleLogout = async () => {
-    try {
-      await api.post('/auth/logout');
-    } catch (err) {
-      console.error('Gagal logout:', err);
-    } finally {
-      localStorage.removeItem('gl_access_token');
-      setUser(null);
-      setViewMode('storefront');
-    }
-  };
-
   const isAdminRole = user?.role === 'admin' || user?.role === 'admin_master';
 
   return (
@@ -170,7 +234,7 @@ export default function App() {
           bumdesProfile={bumdesProfile}
           onRefreshData={refreshAllData}
           onSwitchToStorefront={() => setViewMode('storefront')}
-          onLogout={handleLogout}
+          onLogout={() => handleLogout()}
         />
       ) : (
         <Pembeli
@@ -189,7 +253,7 @@ export default function App() {
             setShowAuthModal(true);
           }}
           onSwitchToAdmin={() => setViewMode('admin')}
-          onLogout={handleLogout}
+          onLogout={() => handleLogout()}
         />
       )}
 
@@ -197,6 +261,7 @@ export default function App() {
         <Login
           initialNotice={loginNotice}
           onLoginSuccess={async (userData) => {
+            localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
             const fullUser = await loadFullUserProfile(userData);
             setLoginNotice('');
             setShowAuthModal(false);

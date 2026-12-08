@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { normalizeProductImages } from '../utils/imageHelper';
 import { BankLogoBadge, QrisLogoBadge } from '../utils/bankLogoHelper';
+import { generateDynamicQrisImage } from '../utils/qrisHelper';
 
 export default function CheckoutFlowView({
   user,
@@ -39,6 +40,7 @@ export default function CheckoutFlowView({
   const [step, setStep] = useState(1);
   const [orderNote, setOrderNote] = useState('');
   const [copiedRek, setCopiedRek] = useState(false);
+  const [dynamicQrisSrc, setDynamicQrisSrc] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(24 * 3600 - 888); // 23:45:12
 
   const displayItems = step === 1 ? items : activeOrder?.items || items;
@@ -65,6 +67,18 @@ export default function CheckoutFlowView({
     }, 1000);
     return () => clearInterval(interval);
   }, [step]);
+
+  useEffect(() => {
+    let active = true;
+    if (step === 2 && paymentMethod === 'QRIS' && bumdesProfile?.qris_image_url) {
+      generateDynamicQrisImage(bumdesProfile.qris_image_url, grandTotal).then((res) => {
+        if (active) setDynamicQrisSrc(res || bumdesProfile.qris_image_url);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [step, paymentMethod, bumdesProfile?.qris_image_url, grandTotal]);
 
   const hrs = String(Math.floor(secondsLeft / 3600)).padStart(2, '0');
   const mins = String(Math.floor((secondsLeft % 3600) / 60)).padStart(2, '0');
@@ -530,7 +544,7 @@ export default function CheckoutFlowView({
                   {bumdesProfile?.qris_image_url ? (
                     <div className="bg-white p-4 rounded-2xl border border-[#E8E1D3] shadow-2xs space-y-2.5">
                       <img
-                        src={bumdesProfile.qris_image_url}
+                        src={dynamicQrisSrc || bumdesProfile.qris_image_url}
                         alt="QRIS BUMDes"
                         className="w-60 h-60 sm:w-64 sm:h-64 object-contain mx-auto"
                       />
@@ -539,7 +553,7 @@ export default function CheckoutFlowView({
                           {bumdesProfile?.shop_name || 'GeraiLokal BUMDes'}
                         </p>
                         <p className="text-[11px] text-[#8F9AAA]">
-                          Nominal pembayaran sesuai total tagihan:
+                          Nominal pembayaran otomatis:
                         </p>
                         <p className="text-sm font-extrabold text-[#12213E] bg-[#FFF9CC] px-3.5 py-1 rounded-full inline-block">
                           Rp {grandTotal.toLocaleString('id-ID')}

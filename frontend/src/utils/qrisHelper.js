@@ -22,7 +22,6 @@ function crc16(str) {
 export function convertStaticToDynamicQris(staticPayload, amount) {
   if (!staticPayload || typeof staticPayload !== 'string') return null;
 
-  // Hapus 4 karakter CRC lama di belakang (Tag 6304XXXX)
   const crcIndex = staticPayload.lastIndexOf('6304');
   if (crcIndex === -1) return null;
 
@@ -35,27 +34,32 @@ export function convertStaticToDynamicQris(staticPayload, amount) {
   raw = raw.replace(/54\d{2}\d+/, '');
 
   const cleanAmount = String(Math.round(Number(amount) || 0));
-  const amountTag = `54${String(cleanAmount.length).padStart(2, '0')}${cleanAmount}`;
+  if (Number(cleanAmount) > 0) {
+    const amountTag = `54${String(cleanAmount.length).padStart(2, '0')}${cleanAmount}`;
 
-  // Sisipkan Tag 54 tepat sebelum Tag 58 (Country Code "5802ID")
-  const countryIdx = raw.indexOf('5802ID');
-  if (countryIdx !== -1) {
-    raw = raw.slice(0, countryIdx) + amountTag + raw.slice(countryIdx);
-  } else {
-    raw += amountTag;
+    // Sisipkan Tag 54 tepat sebelum Tag 58 (Country Code "5802ID")
+    const countryIdx = raw.indexOf('5802ID');
+    if (countryIdx !== -1) {
+      raw = raw.slice(0, countryIdx) + amountTag + raw.slice(countryIdx);
+    } else {
+      raw += amountTag;
+    }
   }
 
   const payloadWithCrcTag = `${raw}6304`;
   return `${payloadWithCrcTag}${crc16(payloadWithCrcTag)}`;
 }
 
-// Baca gambar QRIS BUMDes -> sisipkan nominal -> kembalikan gambar QR baru (Data URL)
+// Baca gambar QRIS BUMDes -> sisipkan nominal -> kembalikan gambar QR hitam standar (Data URL)
 export async function generateDynamicQrisImage(baseQrisImageUrl, amount) {
   if (!baseQrisImageUrl) return null;
 
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!baseQrisImageUrl.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+
     img.onload = async () => {
       try {
         const canvas = document.createElement('canvas');
@@ -68,7 +72,6 @@ export async function generateDynamicQrisImage(baseQrisImageUrl, amount) {
         const decoded = jsQR(imageData.data, imageData.width, imageData.height);
 
         if (!decoded?.data) {
-          // Jika gambar bukan QR standar EMVCo, kembalikan gambar QR asli BUMDes
           resolve(baseQrisImageUrl);
           return;
         }
@@ -80,15 +83,17 @@ export async function generateDynamicQrisImage(baseQrisImageUrl, amount) {
         }
 
         const qrDataUrl = await QRCode.toDataURL(dynamicPayload, {
-          width: 320,
-          margin: 2,
-          color: { dark: '#12213E', light: '#FFFFFF' },
+          width: 340,
+          margin: 4,
+          errorCorrectionLevel: 'M',
+          color: { dark: '#000000', light: '#FFFFFF' },
         });
         resolve(qrDataUrl);
       } catch {
         resolve(baseQrisImageUrl);
       }
     };
+
     img.onerror = () => resolve(baseQrisImageUrl);
     img.src = baseQrisImageUrl;
   });

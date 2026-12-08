@@ -5,6 +5,7 @@ import {
   Save, CheckCircle2, AlertCircle
 } from 'lucide-react';
 import { processImageFile } from '../utils/imageHelper';
+import { BANK_OPTIONS, BankLogoBadge } from '../utils/bankLogoHelper';
 
 export default function ProfilBumdesView({
   bumdesProfile = null,
@@ -241,18 +242,26 @@ export default function ProfilBumdesView({
                 <span>Rekening Transfer Bank</span>
               </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#2D3D59] mb-1">
-                    Nama Bank
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Bank Jatim / BRI"
-                    value={bankName}
-                    onChange={(e) => setBankName(e.target.value)}
-                    className="w-full h-9 px-3 rounded-xl border border-[#D0D5DD] text-xs bg-[#FFFDF8] focus:outline-none focus:border-[#12213E]"
-                  />
+                    <label className="block text-xs font-bold text-[#12213E] mb-1.5">
+                        Pilih Bank Rekening BUMDes
+                    </label>
+                    <div className="flex items-center gap-3">
+                        <select
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
+                        className="flex-1 h-10 px-3.5 rounded-xl border border-[#D0D5DD] text-xs bg-white text-[#12213E]"
+                        >
+                        {BANK_OPTIONS.map((b) => (
+                            <option key={b.value} value={b.value}>
+                            {b.label}
+                            </option>
+                        ))}
+                        </select>
+                        <div className="h-10 px-4 rounded-xl border border-[#E8E1D3] bg-[#FFFDF8] flex items-center justify-center shrink-0">
+                        <BankLogoBadge bankName={bankName} size="sm" />
+                        </div>
+                    </div>
                 </div>
 
                 <div>
@@ -267,7 +276,6 @@ export default function ProfilBumdesView({
                     className="w-full h-9 px-3 rounded-xl border border-[#D0D5DD] text-xs font-mono bg-[#FFFDF8] focus:outline-none focus:border-[#12213E]"
                   />
                 </div>
-              </div>
 
               <div>
                 <label className="block text-[11px] font-semibold text-[#2D3D59] mb-1">

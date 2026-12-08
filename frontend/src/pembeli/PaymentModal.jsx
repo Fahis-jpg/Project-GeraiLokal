@@ -52,7 +52,8 @@ export default function PaymentModal({
               <h3 className="font-bold text-base text-[#12213E]">
                 Pembayaran {order.payment_method}
               </h3>
-              <p className="text-[11px] text-[#8F9AAA]">Tagihan Pesanan #{order.id}</p>
+              <p className="text-[11px] text-[#8F9AAA] font-mono">
+                Tagihan Pesanan #GL{String(order.id).padStart(6, '0')}</p>
             </div>
           </div>
           <button

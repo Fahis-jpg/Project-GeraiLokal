@@ -4,7 +4,6 @@ import {
   Headphones, Mail, Phone, ArrowRight, FileCheck2, AlertCircle
 } from 'lucide-react';
 import { normalizeProductImages } from '../utils/imageHelper';
-import { generateDynamicQrisImage } from '../utils/qrisHelper';
 import { BankLogoBadge, QrisLogoBadge } from '../utils/bankLogoHelper';
 
 export default function CheckoutFlowView({
@@ -40,7 +39,6 @@ export default function CheckoutFlowView({
   const [step, setStep] = useState(1);
   const [orderNote, setOrderNote] = useState('');
   const [copiedRek, setCopiedRek] = useState(false);
-  const [dynamicQrisSrc, setDynamicQrisSrc] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(24 * 3600 - 888); // 23:45:12
 
   const displayItems = step === 1 ? items : activeOrder?.items || items;
@@ -67,19 +65,6 @@ export default function CheckoutFlowView({
     }, 1000);
     return () => clearInterval(interval);
   }, [step]);
-
-  // Generate QRIS dinamis sesuai total pembayaran saat Step 2 metode QRIS aktif
-  useEffect(() => {
-    let active = true;
-    if (step === 2 && paymentMethod === 'QRIS' && bumdesProfile?.qris_image_url) {
-      generateDynamicQrisImage(bumdesProfile.qris_image_url, grandTotal).then((res) => {
-        if (active) setDynamicQrisSrc(res || bumdesProfile.qris_image_url);
-      });
-    }
-    return () => {
-      active = false;
-    };
-  }, [step, paymentMethod, bumdesProfile?.qris_image_url, grandTotal]);
 
   const hrs = String(Math.floor(secondsLeft / 3600)).padStart(2, '0');
   const mins = String(Math.floor((secondsLeft % 3600) / 60)).padStart(2, '0');
@@ -540,24 +525,35 @@ export default function CheckoutFlowView({
                   </div>
                 </div>
 
-                {/* Barcode QRIS */}
-                <div className="py-3 flex flex-col items-center justify-center text-center space-y-2.5">
-                  {dynamicQrisSrc || bumdesProfile?.qris_image_url ? (
-                    <div className="bg-white p-3 rounded-2xl">
+                {/* Barcode QRIS Asli BUMDes */}
+                <div className="py-3 flex flex-col items-center justify-center text-center space-y-3">
+                  {bumdesProfile?.qris_image_url ? (
+                    <div className="bg-white p-4 rounded-2xl border border-[#E8E1D3] shadow-2xs space-y-2.5">
                       <img
-                        src={dynamicQrisSrc || bumdesProfile?.qris_image_url}
+                        src={bumdesProfile.qris_image_url}
                         alt="QRIS BUMDes"
-                        className="w-56 h-56 sm:w-64 sm:h-64 object-contain mx-auto"
+                        className="w-60 h-60 sm:w-64 sm:h-64 object-contain mx-auto"
                       />
+                      <div className="pt-2 border-t border-[#F0EAE0] space-y-1">
+                        <p className="text-xs font-bold text-[#12213E]">
+                          {bumdesProfile?.shop_name || 'GeraiLokal BUMDes'}
+                        </p>
+                        <p className="text-[11px] text-[#8F9AAA]">
+                          Nominal pembayaran sesuai total tagihan:
+                        </p>
+                        <p className="text-sm font-extrabold text-[#12213E] bg-[#FFF9CC] px-3.5 py-1 rounded-full inline-block">
+                          Rp {grandTotal.toLocaleString('id-ID')}
+                        </p>
+                      </div>
                     </div>
                   ) : (
                     <div className="w-56 h-56 bg-[#F5F1E8] rounded-2xl flex flex-col items-center justify-center p-4 text-center space-y-2 border border-[#E8E1D3]">
                       <QrCode className="w-12 h-12 text-[#12213E]" />
                       <p className="text-xs font-extrabold text-[#12213E]">
-                        QRIS OTOMATIS SESUAI NOMINAL
+                        QRIS BELUM TERSEDIA
                       </p>
-                      <p className="text-xs font-bold text-[#2D3D59]">
-                        Rp {grandTotal.toLocaleString('id-ID')}
+                      <p className="text-[11px] text-[#2D3D59]">
+                        Admin BUMDes belum mengunggah gambar QRIS.
                       </p>
                     </div>
                   )}

@@ -5,7 +5,7 @@ import {
   Save, CheckCircle2, AlertCircle
 } from 'lucide-react';
 import { processImageFile } from '../utils/imageHelper';
-import { BANK_OPTIONS, BankLogoBadge } from '../utils/bankLogoHelper';
+import {  BankLogoBadge } from '../utils/bankLogoHelper';
 
 export default function ProfilBumdesView({
   bumdesProfile = null,
@@ -43,6 +43,15 @@ export default function ProfilBumdesView({
       setErrorMsg(err.message || 'Gagal memuat file gambar QRIS.');
     }
   };
+
+  const BANK_OPTIONS = [
+    { value: 'Bank Jatim', label: 'Bank Jatim (BPD Jawa Timur)' },
+    { value: 'BRI', label: 'Bank Rakyat Indonesia (BRI)' },
+    { value: 'BCA', label: 'Bank Central Asia (BCA)' },
+    { value: 'Mandiri', label: 'Bank Mandiri' },
+    { value: 'BNI', label: 'Bank Negara Indonesia (BNI)' },
+    { value: 'BSI', label: 'Bank Syariah Indonesia (BSI)' },
+ ];
 
   const handleSubmit = async (e) => {
     e.preventDefault();

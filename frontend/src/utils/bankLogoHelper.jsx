@@ -1,13 +1,4 @@
 
-export const BANK_OPTIONS = [
-  { value: 'Bank Jatim', label: 'Bank Jatim' },
-  { value: 'BRI', label: 'Bank Rakyat Indonesia (BRI)' },
-  { value: 'BCA', label: 'Bank Central Asia (BCA)' },
-  { value: 'Mandiri', label: 'Bank Mandiri' },
-  { value: 'BNI', label: 'Bank Negara Indonesia (BNI)' },
-  { value: 'BSI', label: 'Bank Syariah Indonesia (BSI)' },
-];
-
 export function BankLogoBadge({ bankName = 'Bank Jatim', customLogoUrl = '', size = 'sm' }) {
   if (customLogoUrl) {
     return (

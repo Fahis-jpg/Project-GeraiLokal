@@ -126,7 +126,7 @@ export default function App() {
     const checkSessionExpired = () => {
       const lastActive = Number(localStorage.getItem(LAST_ACTIVE_KEY) || 0);
       if (lastActive && Date.now() - lastActive > IDLE_TIMEOUT_MS) {
-        handleLogout('Sesi Anda telah berakhir karena tidak aktif selama 10 menit. Silakan masuk kembali.');
+        handleLogout('Sesi Anda telah berakhir. Silakan masuk kembali.');
         return true;
       }
       return false;
